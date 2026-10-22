@@ -69,7 +69,7 @@ is one documented command you can read, skip, or undo.
 
 **It explains itself.** The deliverable is a document, not an artefact. When an
 update breaks something six months from now, the reasoning sits next to every
-decision — and `deck-health` tells you which of the fourteen properties stopped
+decision — and `deck-health` tells you which of the fifteen properties stopped
 being true.
 
 The cost is real and worth stating: roughly three hours, a USB keyboard, a dock,
@@ -542,7 +542,7 @@ hyprctl reload
 A second press no longer closes the menu — use `Esc` or tap outside it.
 
 None of this applies in game mode — Omarchy is not there. That needs a service
-of its own, see Phase 4.6.
+of its own, see Phase 4.7.
 
 **You should now have:** a fan that audibly tracks load,
 `max_battery_charge_level` reading `80`, and a short press of the power button
@@ -632,13 +632,65 @@ steamosctl set-default-login-mode desktop
 > the `SessionManagement1` interface otherwise. Symptom:
 > `Unknown interface 'com.steampowered.SteamOSManager1.SessionManagement1'`.
 
-### 4.5 Switching
+### 4.5 Stand in for SteamOS' updater
+
+Steam's first-run setup in game mode installs an OS update right after the
+Wi-Fi step. For that it calls `/usr/bin/steamos-polkit-helpers/steamos-update`
+— a script that only exists on SteamOS. With it missing, the shell answers with
+exit code 127 and Steam reports that **the download failed**. The Wi-Fi is not
+the problem, and Steam's own client update has long gone through by then.
+
+Omarchy is updated by `omarchy-update`, so the stand-in only has to say "no
+update available". To Steam that is exit code **7**:
+
+```bash
+sudo mkdir -p /usr/bin/steamos-polkit-helpers
+sudo tee /usr/bin/steamos-polkit-helpers/steamos-update > /dev/null << 'EOF'
+#!/bin/bash
+# Omarchy is updated via omarchy-update, not SteamOS.
+# Exit 7 = "no update available". Never exit 0: Steam would loop rebooting.
+exit 7
+EOF
+sudo chmod 755 /usr/bin/steamos-polkit-helpers/steamos-update
+/usr/bin/steamos-polkit-helpers/steamos-update check; echo "Exit: $?"
+```
+
+The last line must print `Exit: 7`.
+
+> **Never `exit 0`.** Steam reads that as "update installed" and reboots — into
+> the same check, over and over.
+
+Why not Valve's original? The directory comes with `jupiter-hw-support`, which
+also brings the BIOS and dock updaters and a pile of SteamOS system
+configuration — against this guide's rule of adding Valve's packages one at a
+time and by name. Steam calls further helpers from that directory (time zone,
+BIOS check, branch selection); their absence costs a line in Steam's log each,
+not the setup.
+
+Valve's actual updater is a compiled binary we did not take apart. The 7 is the
+convention other SteamOS-like distributions use for the same stand-in — and it
+got our setup through.
+
+### 4.6 Switching
 
 ```bash
 steamosctl switch-to-game-mode
 ```
 
 Back via **Steam button → Power → Switch to Desktop**.
+
+> **The first switch takes minutes, with a black screen.** Game mode runs its
+> own 64-bit Steam client build, which the desktop does not use, and downloads
+> it on first start — around 400 MB, with no progress display. Wait, and
+> **don't press the power button**: a key press while no Steam window exists yet
+> crashes gamescope (`wlr_seat_keyboard_notify_enter: Assertion 'surface'
+> failed`) and drops you back on the desktop. It looks like a broken setup; it is
+> not. And the next attempt starts most of the download over.
+>
+> To watch from an SSH session:
+> `tail -f ~/.local/share/Steam/logs/bootstrap_log.txt` — done when it says
+> `Update complete, launching Steam...`. Then Steam's first-run setup follows
+> (language, time zone, Wi-Fi, update); its update step needs 4.5.
 
 Switching into game mode only applies to that session: SDDM deletes the temporary
 login file at every start. If game mode hangs, a reboot puts you back on the
@@ -705,7 +757,7 @@ for "Hibernate". The icon is assembled from its code point, because Nerd Font
 glyphs from the Unicode private use area rarely survive a trip through a
 clipboard intact.
 
-### 4.6 Power button in game mode
+### 4.7 Power button in game mode
 
 On the desktop, Omarchy catches the button (Phase 3). In game mode there is no
 Omarchy — there you need Valve's own daemon, or pressing it does nothing at all:
@@ -1082,7 +1134,7 @@ the D-pad to reach **Snapshots** and pick the top entry.
 ## The `deck-health` check script
 
 The boot guard behind Phase 2 intervenes. This one does **not** — it only
-measures and tells you what is off. Fourteen checks that measure the actual state — not whether a package is
+measures and tells you what is off. Fifteen checks that measure the actual state — not whether a package is
 installed:
 
 1. Neptune kernel running
@@ -1094,11 +1146,12 @@ installed:
 7. `steamos-manager` (user) running
 8. gamescope is Valve's build
 9. gamescope excluded from upgrades
-10. boot guard active
-11. `/boot` mounted
-12. keyboard-less unlocking wired up
-13. internal sound card detected
-14. brightness controllable
+10. SteamOS update stand-in in place
+11. boot guard active
+12. `/boot` mounted
+13. keyboard-less unlocking wired up
+14. internal sound card detected
+15. brightness controllable
 
 ```bash
 sudo tee /usr/local/bin/deck-health > /dev/null << 'DECKEOF'
@@ -1146,6 +1199,11 @@ pacman -Qlq gamescope 2>/dev/null | grep -q start-gamescope-session \
 grep -q "IgnorePkg = gamescope" /etc/pacman.conf \
   && say 1 "gamescope excluded from upgrades" \
   || say 0 "gamescope not excluded"
+
+h=/usr/bin/steamos-polkit-helpers/steamos-update
+[ -x "$h" ] && grep -qx 'exit 7' "$h" \
+  && say 1 "SteamOS update stand-in answers 7" \
+  || say 0 "SteamOS update stand-in missing, setup download will fail"
 
 systemctl is-active --quiet deck-boot-guard.path \
   && say 1 "boot guard active" || say 0 "boot guard not active"
@@ -1234,11 +1292,17 @@ PipeWire reports `auto_null`.
 
 ### Smaller ones
 
-- **`steamos-update` must be absent or must fail.** If it returns successfully,
-  the Deck reboots endlessly in game mode. On an Arch system it is normally not
-  there at all — the alias only arrives with `jupiter-legacy-support`, which
-  after the section above you will not be installing anyway. Check with
-  `command -v steamos-update || echo "not present - good"`.
+- **There are two `steamos-update`s, with opposite rules.** The alias
+  `/usr/bin/steamos-update` must be **absent**. On an Arch system it normally is
+  — it only arrives with `jupiter-legacy-support`, which after the section above
+  you will not be installing anyway. Check with
+  `command -v steamos-update || echo "not present - good"`. The stand-in
+  `/usr/bin/steamos-polkit-helpers/steamos-update` from 4.5 must be **present
+  and return 7**. Missing, Steam's first-run setup fails at the download step.
+  If either one returns success, the Deck reboots endlessly in game mode.
+- **The first start of game mode stays black for minutes.** Steam is
+  downloading its game-mode client. Pressing the power button meanwhile crashes
+  gamescope back to the desktop. See 4.6.
 - **`holo-session-select`** is the new name of `steamos-session-select`. The
   compatibility symlink comes from `steamos-alias`.
 - **unl0kr's install hook** does not find the Deck's touchscreen.

@@ -1,0 +1,4 @@
+#!/bin/bash
+# Omarchy is updated via omarchy-update, not SteamOS.
+# Exit 7 = "no update available". Never exit 0: Steam would loop rebooting.
+exit 7

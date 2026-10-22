@@ -43,6 +43,11 @@ grep -q "IgnorePkg = gamescope" /etc/pacman.conf \
   && say 1 "gamescope excluded from upgrades" \
   || say 0 "gamescope not excluded"
 
+h=/usr/bin/steamos-polkit-helpers/steamos-update
+[ -x "$h" ] && grep -qx 'exit 7' "$h" \
+  && say 1 "SteamOS update stand-in answers 7" \
+  || say 0 "SteamOS update stand-in missing, setup download will fail"
+
 systemctl is-active --quiet deck-boot-guard.path \
   && say 1 "boot guard active" || say 0 "boot guard not active"
 
