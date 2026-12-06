@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch Omarchy's lock screen and the touch keyboard
+
+[Path]
+PathChanged=/usr/share/omarchy/shell/plugins/lock
+PathChanged=/usr/local/share/deck-touch-keyboard
+Unit=deck-lock-keyboard.service
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,102 @@
+#!/bin/bash
+# Adds a touch keyboard to Omarchy's unlock prompt (omarchy-splash, since
+# Omarchy 4.6). It goes after omarchy-splash in HOOKS and overwrites the copy
+# of Splash.qml that hook put in the image with one that draws the keyboard:
+# Omarchy's own file plus one line, made at every build, so Omarchy's updates
+# to the prompt keep arriving.
+#
+# If Splash.qml no longer looks the way this expects, the image keeps
+# Omarchy's prompt as it is, without a keyboard, and the build says so: a
+# missing keyboard can be got past with a USB one, a broken prompt cannot.
+
+build() {
+    local source=/usr/local/share/deck-touch-keyboard
+    local splash=/usr/share/omarchy/default/splash/ui/Splash.qml
+    local ui=/usr/lib/omarchy-splash/ui
+    local patched file
+
+    if [[ " ${HOOKS[*]} " != *" omarchy-splash "* ]]; then
+        warning "deck-touch-keyboard: omarchy-splash is not in HOOKS; no keyboard added"
+        return 0
+    fi
+
+    for file in "$source/TouchKeyboard.qml" "$source/TouchKeyboardState.js" "$splash"; do
+        if [[ ! -f $file ]]; then
+            warning "deck-touch-keyboard: $file is missing; no keyboard added"
+            return 0
+        fi
+    done
+
+    # What the one line leans on: the window's shell and the prompt's font.
+    if ! grep -q '^  id: window$' "$splash" || ! grep -q 'required property var shell' "$splash" ||
+        ! grep -q '^    id: mono$' "$splash" || [[ $(tail -n 1 "$splash") != "}" ]]; then
+        warning "deck-touch-keyboard: $splash has changed shape; no keyboard added"
+        return 0
+    fi
+
+    # The keyboard last, so it lies over the rest of the window. Through a
+    # file, not stdin: omarchy-splash has put Splash.qml in the image already,
+    # and add_file compares the two with cmp first, which would read stdin
+    # empty and leave an empty Splash.qml behind.
+    patched=$(mktemp) || { warning "deck-touch-keyboard: no temporary file; no keyboard added"; return 0; }
+    {
+        sed '$d' "$splash"
+        printf '\n  TouchKeyboard {\n    id: touchKeyboard\n    shell: window.shell\n    fontFamily: mono.name\n  }\n}\n'
+    } >"$patched"
+
+    # The logo (and the field under it) moves up while the keyboard shows,
+    # making room for taller keys. If the logo isn't laid out as expected, it
+    # stays put and the keyboard keeps to the space under the field.
+    if grep -A1 '^    id: logo$' "$patched" | grep -q '^    anchors.centerIn: parent$'; then
+        sed -i '/^    id: logo$/{n;s/^    anchors.centerIn: parent$/&\n    anchors.verticalCenterOffset: -touchKeyboard.lift/}' "$patched"
+    else
+        warning "deck-touch-keyboard: the logo has moved in $splash; the keyboard keeps under the field"
+        sed -i 's/^    id: touchKeyboard$/&\n    canLift: false/' "$patched"
+    fi
+
+    add_file "$patched" "$ui/Splash.qml" 644
+    rm -f "$patched"
+
+    deck_touch_output
+
+    add_file "$source/TouchKeyboard.qml" "$ui/TouchKeyboard.qml" 644
+    add_file "$source/TouchKeyboardState.js" "$ui/TouchKeyboardState.js" 644
+}
+
+# The Deck's panel is mounted in portrait (800x1280) and sway turns the
+# picture to landscape (the panel's orientation). Unless told which output a
+# touchscreen lies on, sway spreads it over all outputs together, unturned: a
+# tap lands a quarter turn away from the finger, and with an external display
+# connected, mostly on that display's copy of the prompt. Mapped to the
+# panel, wlroots turns touch along with the output itself, as Hyprland does.
+# Only on the Deck (Jupiter: LCD, Galileo: OLED), whose panel this is.
+deck_touch_output() {
+    local swayconf=/usr/share/omarchy/default/splash/sway.conf
+    local board patched
+
+    read -r board 2>/dev/null </sys/class/dmi/id/board_name || return 0
+    case $board in
+        Jupiter | Galileo) ;;
+        *) return 0 ;;
+    esac
+    if [[ ! -f $swayconf ]]; then
+        warning "deck-touch-keyboard: $swayconf is missing; touch stays unmapped"
+        return 0
+    fi
+
+    patched=$(mktemp) || { warning "deck-touch-keyboard: no temporary file; touch stays unmapped"; return 0; }
+    {
+        cat "$swayconf"
+        printf '\n# deck-touch-keyboard: the touchscreen lies on the internal panel.\n'
+        printf 'input type:touch map_to_output eDP-1\n'
+    } >"$patched"
+    add_file "$patched" /usr/lib/omarchy-splash/sway.conf 644
+    rm -f "$patched"
+}
+
+help() {
+    cat <<HELPEOF
+Adds a touch keyboard to the omarchy-splash unlock prompt. Goes after
+omarchy-splash in HOOKS.
+HELPEOF
+}

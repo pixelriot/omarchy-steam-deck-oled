@@ -1,0 +1,208 @@
+#!/bin/bash
+# Puts the touch keyboard into Omarchy's lock screen.
+#
+# The lock screen is a plugin of Omarchy's shell (omarchy.lock). Omarchy lets
+# a user's copy of a built-in plugin stand in for it (`omarchy plugin clone`):
+# this makes that copy, ~/.config/omarchy/plugins/<user>.lock, from Omarchy's
+# own files plus one line in LockView.qml, and makes it again whenever either
+# side changes (deck-lock-keyboard.path), so Omarchy's fixes to the lock keep
+# arriving.
+#
+# If LockView.qml no longer looks the way this expects, or the copy does not
+# come up, the copy goes and Omarchy's own lock screen takes over again,
+# without a keyboard: a lock without a keyboard can be got past with a USB
+# one, a lock that does not load locks nothing.
+#
+#   deck-lock-keyboard           make or refresh the copy
+#   deck-lock-keyboard --check   only say whether the copy is current (exit 0)
+#   deck-lock-keyboard --remove  back to Omarchy's own lock screen
+
+set -uo pipefail
+
+source_id=omarchy.lock
+source_dir=/usr/share/omarchy/shell/plugins/lock
+keys=/usr/local/share/deck-touch-keyboard
+plugins=$HOME/.config/omarchy/plugins
+id="${USER:-$(id -un)}.lock"
+target=$plugins/$id
+marker=.deck-lock-keyboard
+
+say() {
+  echo "deck-lock-keyboard: $*" >&2
+}
+
+notify() {
+  command -v omarchy-notification-send >/dev/null &&
+    omarchy-notification-send "Lock screen" "$1" >/dev/null 2>&1
+  true
+}
+
+shell_up() {
+  omarchy-shell lock status >/dev/null 2>&1
+}
+
+locked() {
+  [[ $(omarchy-shell lock isLocked 2>/dev/null) == true ]]
+}
+
+# A copy this script made, rather than one of the user's own.
+ours() {
+  [[ -f $target/$marker ]]
+}
+
+# Back to Omarchy's own lock: the copy off and gone, the built-in on again.
+remove() {
+  ours || return 0
+  if shell_up; then
+    omarchy-shell shell setPluginEnabled "$id" false >/dev/null 2>&1
+  fi
+  rm -rf -- "$target"
+  shell_up && omarchy-shell shell rescanPlugins >/dev/null 2>&1
+  true
+}
+
+# Builds the copy into $1: Omarchy's plugin, its manifest made a clone's as
+# `omarchy plugin clone` makes it, the keyboard's files, and LockView.qml with
+# the keyboard as its view's last child.
+build() {
+  local stage=$1 view=$1/LockView.qml file
+
+  for file in "$source_dir/manifest.json" "$source_dir/LockView.qml" \
+    "$keys/TouchKeyboard.qml" "$keys/TouchKeyboardState.js" "$keys/LockTouchKeyboard.qml"; do
+    [[ -f $file ]] || { say "$file is missing"; return 1; }
+  done
+
+  cp -aL -- "$source_dir/." "$stage/" || return 1
+  jq --arg id "$id" --arg sourceId "$source_id" '
+      .id = $id |
+      .name = "Lock Screen (touch keyboard)" |
+      .omarchy = ((if (.omarchy | type) == "object" then .omarchy else {} end) + { clonedFrom: $sourceId }) |
+      del(.omarchy.clonePaths)
+    ' "$source_dir/manifest.json" >"$stage/manifest.json" || return 1
+
+  # What the line leans on: the view's id and field, the password it is
+  # handed, the signals it reports with, and the view's last child closing
+  # the file.
+  if ! grep -q '^  id: root$' "$view" || ! grep -q '^      id: inputField$' "$view" ||
+    ! grep -q 'property string passwordText' "$view" || ! grep -q 'property bool inputEnabled' "$view" ||
+    ! grep -q 'property bool authenticatingPassword' "$view" ||
+    ! grep -q 'signal submitPassword(string' "$view" || ! grep -q 'signal passwordTextEdited(string' "$view" ||
+    [[ $(tail -n 2 "$view") != $'  }\n}' ]]; then
+    say "$source_dir/LockView.qml has changed shape"
+    return 2
+  fi
+  {
+    head -n -2 "$view"
+    printf '\n    LockTouchKeyboard {\n      view: root\n      field: inputField\n    }\n  }\n}\n'
+  } >"$view.new" && mv -- "$view.new" "$view" || return 1
+
+  cp -- "$keys/TouchKeyboard.qml" "$keys/TouchKeyboardState.js" "$keys/LockTouchKeyboard.qml" "$stage/" || return 1
+  echo "Made by deck-lock-keyboard from $source_dir; it remakes this folder." >"$stage/$marker"
+}
+
+mode=${1:-}
+case $mode in
+  "" | --check | --remove) ;;
+  *)
+    echo "usage: deck-lock-keyboard [--check | --remove]" >&2
+    exit 2
+    ;;
+esac
+
+if [[ $mode == --remove ]]; then
+  remove
+  echo "Omarchy's own lock screen is back."
+  exit 0
+fi
+
+if [[ -e $target ]] && ! ours; then
+  say "$target is a copy of your own; leaving it alone"
+  exit 1
+fi
+
+# An update writes the plugin's files one by one: wait for pacman to finish.
+for ((i = 0; i < 600; i++)); do
+  [[ -e /var/lib/pacman/db.lck ]] || break
+  sleep 1
+done
+
+mkdir -p -- "$plugins" || exit 1
+stage=$(mktemp -d "$plugins/.deck-lock-keyboard.XXXXXX") || exit 1
+trap 'rm -rf -- "$stage"' EXIT
+
+build "$stage"
+status=$?
+if ((status != 0)); then
+  [[ $mode == --check ]] && exit 1
+  remove
+  notify "The touch keyboard no longer fits Omarchy's lock screen; Omarchy's own lock is back, without it."
+  exit 1
+fi
+
+if [[ -d $target ]] && diff -rq -- "$stage" "$target" >/dev/null; then
+  exit 0
+fi
+if [[ $mode == --check ]]; then
+  [[ -d $target ]] && say "the copy is out of date" || say "there is no copy"
+  exit 1
+fi
+
+# The shell loads plugins and runs the lock: without it there is nothing to
+# switch (at login it may still be starting), and swapping the plugin under a
+# lock that is up would take that lock down. The next change, or the next
+# login, does it.
+for ((i = 0; i < 60; i++)); do
+  shell_up && break
+  sleep 1
+done
+if ! shell_up; then
+  say "omarchy-shell is not running; nothing changed"
+  exit 1
+fi
+if locked; then
+  say "the screen is locked; nothing changed"
+  exit 1
+fi
+
+# The shell keeps a lock plugin loaded through rescans and reloads, on
+# purpose (a reload would take a lock that is up down with it), and keeps the
+# QML it compiled: new files only take effect in a new shell. So the files go
+# in, the copy is switched on, and the shell starts again, which
+# omarchy-restart-shell refuses while the screen is locked.
+since=$(date +%s)
+if [[ -d $target ]]; then
+  old=$(mktemp -u "$plugins/.deck-lock-keyboard-old.XXXXXX")
+  mv -- "$target" "$old" || exit 1
+  rm -rf -- "$old"
+fi
+mv -- "$stage" "$target" || exit 1
+
+omarchy-shell shell rescanPlugins >/dev/null 2>&1
+for ((i = 0; i < 100; i++)); do
+  omarchy-plugin-list --json 2>/dev/null | jq -e --arg id "$id" 'any(.[]; .id == $id)' >/dev/null && break
+  sleep 0.1
+done
+if ! omarchy-plugin-list --json 2>/dev/null | jq -e --arg id "$id" 'any(.[]; .id == $id and .enabled)' >/dev/null; then
+  omarchy-plugin-enable "$id" >/dev/null 2>&1
+fi
+omarchy-restart-shell >/dev/null 2>&1
+
+# The lock must answer, from the copy: enabled, IPC up, and no load error in
+# the shell's log.
+for ((i = 0; i < 300; i++)); do
+  sleep 0.1
+  omarchy-plugin-list --json 2>/dev/null | jq -e --arg id "$id" 'any(.[]; .id == $id and .enabled)' >/dev/null &&
+    shell_up && break
+done
+sleep 1
+if omarchy-plugin-list --json 2>/dev/null | jq -e --arg id "$id" 'any(.[]; .id == $id and .enabled)' >/dev/null &&
+  shell_up &&
+  ! journalctl --user --since "@$since" -o cat 2>/dev/null | grep -qF "service plugin load failed for $id"; then
+  echo "The touch keyboard is in the lock screen ($target)."
+  exit 0
+fi
+
+say "the copy did not come up; back to Omarchy's own lock screen"
+remove
+notify "The lock screen with the touch keyboard did not load; Omarchy's own lock is back."
+exit 1

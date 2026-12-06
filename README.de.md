@@ -20,7 +20,10 @@ Das Verzeichnis [`files/`](files/) spiegelt die fertige Konfiguration an den
 Pfaden, an die sie gehört — so kannst du eine Datei kopieren, statt sie
 abzutippen. **Maßgeblich ist die Anleitung unten**; die Dateien sind aus ihr
 herausgezogen. Die Skripte dort protokollieren auf Englisch, die Listings in
-dieser Fassung zeigen die deutsche Variante — inhaltlich sind sie gleich.
+dieser Fassung zeigen die deutsche Variante — inhaltlich sind sie gleich. Die
+Ausnahme ist die Touch-Tastatur aus Phase 7 und 8: Ihr QML und ihre Skripte
+sind zu lang zum Abtippen. Sie liegen nur in `files/`, und die Anleitung
+installiert sie von dort und erklärt, was sie tun.
 
 ---
 
@@ -31,12 +34,15 @@ dieser Fassung zeigen die deutsche Variante — inhaltlich sind sie gleich.
 | Basis | Omarchy 4 (Arch + Hyprland), LUKS-verschlüsselt, btrfs mit Snapshots |
 | Kernel | Valves `linux-neptune-618` — Lüftersteuerung, Akkugrenze, TDP |
 | Spielmodus | Valves echte gamescope-Session mit Steam, Wechsel in beide Richtungen |
-| Entsperren | Bildschirmtastatur auf dem Touchscreen, korrekt gedreht |
+| Entsperren | Bildschirmtastatur auf dem Touchscreen, beim Start und im Sperrbildschirm |
 | Audio | interne Lautsprecher, Kopfhörer, Mikrofon mit Valves Rauschunterdrückung |
 | Absicherung | Wächter gegen Update-Regressionen, Prüfprogramm `deck-health` |
 
 Getestet am **10. Oktober 2026** auf einem **Steam Deck OLED (Galileo)**,
-BIOS F7G0114, mit Omarchy 4.0.4 und `linux-neptune-618` 6.18.53.valve1.
+BIOS F7G0114, mit Omarchy 4.0.4 und `linux-neptune-618` 6.18.53.valve1. Die
+Touch-Tastatur für den Entsperr-Prompt von Omarchy 4.6 und für den
+Sperrbildschirm (Phase 7.3 und 8) ist am **6. Dezember 2026** mit Omarchy 4.6.0
+getestet.
 
 Für das LCD-Modell (Jupiter) sollte fast alles gelten; die Gerätenamen und
 die Lüfterkurve unterscheiden sich, die Logik nicht.
@@ -157,14 +163,19 @@ Im Installer:
 
 ### Die Passphrase
 
-Sie muss später über eine **Bildschirmtastatur mit US-Belegung** eingegeben
-werden. Halte dich an:
+Sie muss später über eine **Bildschirmtastatur** eingegeben werden, bei jedem
+Start und im Sperrbildschirm. Ab Omarchy 4.6 (Phase 7.3) hat sie die Tasten
+deines Layouts — QWERTZ mit ä, ö, ü und ß bei deutschem Layout, sonst QWERTY —
+plus zwei Seiten gängiger Sonderzeichen, und tippt genau, was auf einer Taste
+steht. Was du dort findest, geht; Buchstaben wie é oder ñ gibt es nicht.
 
-- **erlaubt:** Kleinbuchstaben `a` bis `x`, Ziffern, Leerzeichen
-- **verboten:** `y`, `z`, Umlaute, Sonderzeichen
+Auf einem älteren Omarchy ist die Tastatur buffyboard (Phase 7.4), und das
+sendet **Scancodes einer US-Tastatur**. Dann halte dich an Kleinbuchstaben `a`
+bis `x`, Ziffern und Leerzeichen: `y`, `z`, Umlaute und Sonderzeichen kommen
+anders an.
 
-Lang und banal schlägt kurz und kryptisch. Vier gewöhnliche Wörter mit
-Leerzeichen sind sicherer als acht Zeichen Buchstabensalat — und auf einem
+So oder so: Lang und banal schlägt kurz und kryptisch. Vier gewöhnliche Wörter
+mit Leerzeichen sind sicherer als acht Zeichen Buchstabensalat — und auf einem
 Touchscreen ungleich angenehmer.
 
 Nach dem ersten Start: **noch kein `omarchy-update`.** Erst Phase 2.
@@ -909,7 +920,173 @@ Helligkeit tatsächlich, und `brightnessctl set 50%` läuft im Desktop ohne
 Der heikelste Teil. Er verändert das initramfs — also genau das Stück
 Software, das deine verschlüsselte Platte aufschließt.
 
-### Warum buffyboard und nicht unl0kr
+**Welcher Weg, hängt an deinem Omarchy.** Seit Omarchy 4.6 zeichnet nicht mehr
+Plymouth den Entsperr-Prompt, sondern `omarchy-splash`, mit sway und
+Quickshell im initramfs, und der Prompt selbst ist eine QML-Datei. Eine
+Touch-Tastatur kann direkt hinein (7.3). Vor 4.6 zeichnet Plymouth den Prompt,
+und hinein kann nichts; dort zeichnet buffyboard stattdessen eine Tastatur auf
+die Textkonsole (7.4). Eine heutige Installation ist auf 4.6 oder neuer.
+
+### 7.1 Sicherheitsnetz
+
+```bash
+sudo omarchy-snapshot create
+```
+
+Jeder Snapshot speichert eine **eigene Kopie des Kernel-Abbilds samt
+initramfs** und erscheint im Limine-Menü. Das ist ein vollständiger Rückweg,
+der mit deinem neuen initramfs nichts zu tun hat — und mit dem D-Pad
+auswählbar.
+
+USB-Tastatur während des gesamten Tests angeschlossen lassen.
+
+### 7.2 Welcher Weg
+
+Die Hooks, mit denen dein Abbild gebaut wird, so wie mkinitcpio sie
+zusammensetzt:
+
+```bash
+bash -c 'source /etc/mkinitcpio.conf
+for f in /etc/mkinitcpio.conf.d/*.conf; do source "$f"; done
+echo "${HOOKS[*]}"'
+```
+
+- `omarchy-splash` in der Liste: **7.3**.
+- `plymouth` in der Liste, auf einem Omarchy vor 4.6 (`omarchy version`):
+  **7.4**.
+- `plymouth` auf 4.6 oder neuer: Omarchy weicht auf Plymouth aus, solange
+  sway, seatd oder Quickshell fehlen, etwa mitten in einem Update. Das Update
+  mit `omarchy-update` zu Ende bringen und noch einmal nachsehen, statt 7.4 zu
+  nehmen.
+
+### 7.3 Ab Omarchy 4.6: eine Tastatur im Entsperr-Prompt
+
+Was du bekommst, und warum es so gebaut ist:
+
+- **Eine Tastatur in Omarchys eigenem Prompt.** `deck-touch-keyboard`, ein
+  kleiner mkinitcpio-Hook, läuft direkt nach `omarchy-splash`. Er nimmt die
+  `Splash.qml`, die dieser Hook gerade ins Abbild gelegt hat, und hängt die
+  Tastatur an — bei jedem Bau, aus der `Splash.qml` des Tages, sodass Omarchys
+  Updates am Prompt weiter ankommen. Sieht `Splash.qml` einmal nicht mehr so
+  aus wie erwartet, behält das Abbild Omarchys Prompt unverändert, und der Bau
+  sagt es mit einer Warnung: Eine fehlende Tastatur lässt sich mit einer
+  USB-Tastatur umgehen, ein kaputter Prompt nicht.
+- **Sie tippt Zeichen, keine Tasten.** Die Tastatur schreibt Text direkt ins
+  Passwort des Prompts — kein `uinput`, keine Tastaturbelegung, keine
+  Scancodes. Eine Taste tippt, was auf ihr steht; bei deutschem Layout ist das
+  QWERTZ mit ä, ö, ü und ß. Stehen in `/etc/vconsole.conf` mehrere Layouts,
+  wechselt eine Layout-Taste zwischen ihnen.
+- **Sie geht aus dem Weg.** Sie erscheint, solange das Passwortfeld offen ist,
+  verschwindet, sobald eine echte Tastatur tippt oder ihre eigene
+  Ausblenden-Taste angetippt wird, und kommt mit der nächsten Berührung
+  zurück. Tasten zeigen keine vergrößerte Vorschau, das Passwort lässt sich
+  also nicht vom Glas ablesen; was du getippt hast, zeigt das Auge des Prompts.
+- **Der Touchscreen gehört zum Panel.** Der Hook gibt dem sway im Abbild
+  außerdem eine Zeile mit, `input type:touch map_to_output eDP-1`. Ohne sie
+  verteilt sway den Touchscreen ungedreht über alle Bildschirme zusammen: Ein
+  Tipp landet um eine Vierteldrehung neben dem Finger, und angedockt meist auf
+  der Kopie des Prompts am externen Bildschirm. Dem Panel zugeordnet, dreht
+  sway den Touch von selbst mit dem Bild mit. Die Zeile kommt nur auf einem
+  Deck hinein (`Jupiter` oder `Galileo`).
+
+Das QML der Tastatur ist zu lang zum Abtippen. Es kommt wie der Hook aus
+[`files/`](files/) in diesem Repository:
+
+```bash
+git clone https://github.com/pixelriot/omarchy-steam-deck-oled.git ~/omarchy-steam-deck-oled
+cd ~/omarchy-steam-deck-oled/files
+sudo install -d /usr/local/share/deck-touch-keyboard
+sudo install -m 644 usr/local/share/deck-touch-keyboard/TouchKeyboard.qml /usr/local/share/deck-touch-keyboard/
+sudo install -m 644 usr/local/share/deck-touch-keyboard/TouchKeyboardState.js /usr/local/share/deck-touch-keyboard/
+sudo install -m 644 etc/initcpio/install/deck-touch-keyboard /etc/initcpio/install/
+```
+
+Absichtlich ein Befehl pro Zeile: Eine lange Zeile, in ein schmales Terminal
+eingefügt, kann in mehrere Befehle zerfallen, und dann fehlt die Hälfte der
+Dateien.
+
+**`/etc/mkinitcpio.conf.d/zz-deck-unlock.conf`** setzt den Hook an seinen
+Platz. Dieselbe Datei dient auch 7.4: Ohne `omarchy-splash` nimmt sie Plymouth
+heraus und hängt stattdessen buffyboard ein.
+
+```bash
+sudo tee /etc/mkinitcpio.conf.d/zz-deck-unlock.conf > /dev/null << 'DECKEOF'
+# Eine Touch-Tastatur am Entsperr-Prompt der Platte.
+#
+# Omarchy 4.6 und neuer zeichnen den Prompt mit omarchy-splash (sway und
+# Quickshell): deck-touch-keyboard haengt direkt dahinter eine Tastatur an.
+# buffyboard bleibt dann draussen: Es zeichnete unsichtbar hinter sway, laese
+# trotzdem den Touchscreen, und jeder Tipp kaeme doppelt an.
+#
+# Ohne omarchy-splash (ein aelteres Omarchy, oder Plymouth als Ersatz, solange
+# sway, seatd oder Quickshell fehlen): plymouth herausnehmen, das die Konsole
+# verdecken wuerde, und buffyboard vor encrypt einhaengen.
+_deck_hooks=()
+if [[ " ${HOOKS[*]} " == *" omarchy-splash "* ]]; then
+    for _deck_h in "${HOOKS[@]}"; do
+        _deck_hooks+=("$_deck_h")
+        if [ "$_deck_h" = "omarchy-splash" ]; then
+            _deck_hooks+=(deck-touch-keyboard)
+        fi
+    done
+else
+    for _deck_h in "${HOOKS[@]}"; do
+        if [ "$_deck_h" = "plymouth" ]; then
+            continue
+        fi
+        if [ "$_deck_h" = "encrypt" ]; then
+            _deck_hooks+=(buffyboard)
+        fi
+        _deck_hooks+=("$_deck_h")
+    done
+fi
+HOOKS=("${_deck_hooks[@]}")
+unset _deck_hooks _deck_h
+DECKEOF
+sudo bash -n /etc/mkinitcpio.conf.d/zz-deck-unlock.conf && echo "Syntax OK"
+```
+
+> **buffyboard muss draußen bleiben.** Neben `omarchy-splash` zeichnete es
+> unsichtbar hinter sway und läse trotzdem den Touchscreen: Jeder Tipp käme
+> doppelt an. **Wer von 7.4 kommt**, auf einem älteren Omarchy, ersetzt seine
+> alte `zz-deck-unlock.conf` durch diese. Die beiden Hook-Dateien von
+> buffyboard können bleiben; nichts ruft sie mehr auf.
+
+**Bauen und prüfen:**
+
+```bash
+sudo mount /boot          # "already mounted" ist in Ordnung
+sudo limine-mkinitcpio
+```
+
+Für jeden Kernel muss `[deck-touch-keyboard]` auf `[omarchy-splash]` folgen,
+und darunter darf keine Warnung stehen, die mit `deck-touch-keyboard:`
+beginnt. So eine Warnung heißt: Das Abbild ist **ohne** Tastatur gebaut.
+Behebe, was sie nennt, und baue neu, bevor du neu startest. Dann ins Abbild
+schauen:
+
+```bash
+sudo objcopy -O binary --only-section=.initrd \
+  /boot/EFI/Linux/omarchy_linux-neptune-618.efi /tmp/initrd.img
+lsinitcpio -l /tmp/initrd.img | grep -E 'TouchKeyboard|omarchy-splash/sway.conf'
+```
+
+Erwartet: `TouchKeyboard.qml` und `TouchKeyboardState.js` unter
+`usr/lib/omarchy-splash/ui/`, und `usr/lib/omarchy-splash/sway.conf`.
+
+**Neustart.** Logo, Passwortfeld, darunter die Tastatur. Angedockt erscheint
+der Prompt auch am externen Bildschirm, mit eigener Tastatur; Tipps auf dem
+Deck landen auf der des Decks. Geht etwas schief: Power-Knopf zehn Sekunden,
+im Limine-Menü mit dem D-Pad zu **Snapshots** und den obersten Eintrag wählen.
+
+> **Freiwillig, aber lohnend:** Kann der Splash nicht starten, fällt der
+> Prompt auf die Textkonsole zurück, und die liegt quer wie alles auf dem
+> Panel. „Konsolendrehung dauerhaft" aus 7.4 stellt sie aufrecht; sonst
+> braucht es nichts von dort.
+
+### 7.4 Vor Omarchy 4.6: buffyboard
+
+#### Warum buffyboard und nicht unl0kr
 
 Beide stammen aus demselben Projekt (**buffybox**, postmarketOS).
 
@@ -927,20 +1104,7 @@ automatisch den Wert aus `/sys/class/graphics/fbcon/rotate`.
 
 Das Deck-Panel ist hochkant verbaut. Ohne Drehung liegt alles quer.
 
-### 7.1 Sicherheitsnetz
-
-```bash
-sudo omarchy-snapshot create
-```
-
-Jeder Snapshot speichert eine **eigene Kopie des Kernel-Abbilds samt
-initramfs** und erscheint im Limine-Menü. Das ist ein vollständiger Rückweg,
-der mit deinem neuen initramfs nichts zu tun hat — und mit dem D-Pad
-auswählbar.
-
-USB-Tastatur während des gesamten Tests angeschlossen lassen.
-
-### 7.2 Konsolendrehung bestimmen
+#### Konsolendrehung bestimmen
 
 ```bash
 echo 1 | sudo tee /sys/class/graphics/fbcon/rotate_all
@@ -955,7 +1119,7 @@ Für das OLED-Deck ist **`1`** richtig (90° im Uhrzeigersinn). Werte `0` bis `3
 durchprobieren, die Änderung wirkt sofort. Beim LCD-Modell (Jupiter) kann ein
 anderer Wert richtig sein — probier es aus, statt die `1` zu übernehmen.
 
-### 7.3 buffyboard installieren und gefahrlos testen
+#### buffyboard installieren und gefahrlos testen
 
 ```bash
 yay -S buffyboard
@@ -983,9 +1147,11 @@ Zum Layout: buffyboard sendet **Tastencodes einer US-Tastatur**. Bei
 deutscher Konsolenbelegung sind `y` und `z` vertauscht und Sonderzeichen
 liegen falsch. Daher die Einschränkung an die Passphrase aus Phase 1.
 
-### 7.4 initramfs-Einbindung
+#### initramfs-Einbindung
 
-buffyboard bringt keinen mkinitcpio-Hook mit. Drei Dateien sind nötig.
+buffyboard bringt keinen mkinitcpio-Hook mit. Zwei Dateien sind nötig, dazu
+`zz-deck-unlock.conf` aus 7.3, die buffyboard einhängt, wenn es kein
+`omarchy-splash` gibt.
 
 **Vorher nachsehen, wie dein Entschlüsselungs-Hook heißt:**
 
@@ -994,7 +1160,7 @@ grep '^HOOKS' /etc/mkinitcpio.conf
 ```
 
 Dort muss `encrypt` stehen. Heißt er bei dir `sd-encrypt` (die
-systemd-Variante), dann ersetze `encrypt` in der dritten Datei unten durch
+systemd-Variante), dann ersetze `encrypt` in `zz-deck-unlock.conf` durch
 `sd-encrypt` — sonst fügt die Schleife **stillschweigend nichts** ein, der Bau
 läuft fehlerfrei durch, und du merkst es erst beim Neustart.
 
@@ -1069,30 +1235,13 @@ DECKEOF
 
 > **Warum `-r 1`, obwohl buffyboard die Drehung aus fbcon liest?** Weil beides
 > zusammenwirkt und der Schalter die Absicherung ist: Sollte die
-> Kernel-Befehlszeile aus 7.5 einmal verlorengehen, steht die Tastatur
-> trotzdem richtig. Beide Wege setzen denselben Wert, sie widersprechen sich
-> nicht. **Beim LCD-Deck** musst du hier denselben Wert eintragen, den du in
-> 7.2 ermittelt hast — nicht blind die `1`.
+> Kernel-Befehlszeile aus „Konsolendrehung dauerhaft" einmal verlorengehen,
+> steht die Tastatur trotzdem richtig. Beide Wege setzen denselben Wert, sie
+> widersprechen sich nicht. **Beim LCD-Deck** musst du hier denselben Wert
+> eintragen, den du unter „Konsolendrehung bestimmen" ermittelt hast — nicht
+> blind die `1`.
 
-**`/etc/mkinitcpio.conf.d/zz-deck-unlock.conf`**
-
-```bash
-sudo tee /etc/mkinitcpio.conf.d/zz-deck-unlock.conf > /dev/null << 'DECKEOF'
-# Plymouth aus dem initramfs nehmen und buffyboard vor encrypt einhaengen.
-_deck_hooks=()
-for _deck_h in "${HOOKS[@]}"; do
-    if [ "$_deck_h" = "plymouth" ]; then
-        continue
-    fi
-    if [ "$_deck_h" = "encrypt" ]; then
-        _deck_hooks+=(buffyboard)
-    fi
-    _deck_hooks+=("$_deck_h")
-done
-HOOKS=("${_deck_hooks[@]}")
-unset _deck_hooks _deck_h
-DECKEOF
-```
+**`/etc/mkinitcpio.conf.d/zz-deck-unlock.conf`**: die Datei aus 7.3, unverändert.
 
 Die drei Dateien werden von mkinitcpio eingelesen, nicht ausgeführt — sie
 brauchen kein Ausführungsrecht. Kontrolle:
@@ -1111,7 +1260,7 @@ sudo bash -n /etc/mkinitcpio.conf.d/zz-deck-unlock.conf && echo "Syntax OK"
 > Die Schleife ersetzt keine fest verdrahtete Hook-Liste, sondern baut sie um.
 > Ändert Omarchy seine Hooks, passt sich das an.
 
-### 7.5 Konsolendrehung dauerhaft
+#### Konsolendrehung dauerhaft
 
 ```bash
 sudo tee -a /etc/default/limine > /dev/null << 'EOF'
@@ -1120,7 +1269,7 @@ EOF
 sudo bash -n /etc/default/limine && echo "Syntax OK"
 ```
 
-### 7.6 Bauen und prüfen
+#### Bauen und prüfen
 
 ```bash
 sudo mount /boot          # "already mounted" ist in Ordnung
@@ -1152,7 +1301,7 @@ ls -l /dev/uinput
 
 Fehlt dagegen eines der HID-Module, reagiert der Touchscreen später nicht.
 
-### 7.7 Neustart
+#### Neustart
 
 Oben der Prompt, darunter die Tastatur, beides aufrecht.
 
@@ -1161,11 +1310,150 @@ Geht etwas schief: Power-Knopf zehn Sekunden, im Limine-Menü mit dem D-Pad zu
 
 ---
 
+## Phase 8 — Der Sperrbildschirm
+
+Sperrst du im Desktop den Bildschirm und nimmst das Deck vom Dock, bist du
+ohne diese Phase ausgesperrt: Omarchys Sperrbildschirm hat keine
+Bildschirmtastatur, und die aus Phase 7 lebt im initramfs, am Entsperr-Prompt
+eines Kaltstarts. Und eine Sperre wählst du nicht selbst: Omarchy sperrt vor
+jedem Schlafenlegen.
+
+### 8.1 Den Touchscreen ans Panel binden
+
+Auch Hyprland lässt den Touchscreen von Haus aus ungebunden (`[[Auto]]`): Ein
+Tipp landet auf dem Monitor mit dem Fokus — angedockt dem externen —, und
+gedreht wird er auch nicht mit dem Panel. Beides gehört in
+`~/.config/hypr/input.lua`, den Platz für eigene Eingabe-Einstellungen:
+
+```bash
+cat >> ~/.config/hypr/input.lua << 'EOF'
+
+-- Steam Deck: Der Touchscreen liegt auf dem internen Panel und ist mit ihm
+-- gedreht (transform 3, wie das Panel selbst).
+hl.config({
+  input = {
+    touchdevice = {
+      output = "eDP-1",
+      transform = 3,
+    },
+  },
+})
+EOF
+hyprctl getoption input:touchdevice:output
+hyprctl getoption input:touchdevice:transform
+```
+
+Erwartet: `eDP-1` und `3`. Hyprland übernimmt die Datei sofort. Im Desktop
+testen: Tippe auf dem Deck-Bildschirm etwas an — ein Fenster, die Uhr in der
+Leiste —, und reagieren muss, was unter dem Finger liegt. **Beim LCD-Deck**
+nimm den transform, den dein `eDP-1` in `hyprctl monitors` hat.
+
+### 8.2 Eine Tastatur im Sperrbildschirm
+
+Omarchys Sperrbildschirm ist ein Plugin seiner Shell (`omarchy.lock`), und
+Omarchy lässt die Kopie eines eingebauten Plugins an dessen Stelle treten
+(`omarchy plugin clone`). `deck-lock-keyboard` baut so eine Kopie,
+`~/.config/omarchy/plugins/<user>.lock/`, aus Omarchys eigenen Dateien plus der
+Tastatur — derselben `TouchKeyboard.qml` wie in Phase 7, hinter
+`LockTouchKeyboard.qml`, die ihr das Passwortfeld der Sperre reicht. PAM, der
+Fingerabdruckleser und die Sperre selbst bleiben Omarchys Code.
+
+- **Sie folgt Omarchys Updates.** Eine Path-Unit beobachtet das Sperr-Plugin
+  und die Dateien der Tastatur; ändert sich eines davon, entsteht die Kopie
+  neu aus dem Neuen. Eine einmal von Hand gemachte Kopie behielte für immer
+  den Sperrbildschirm jenes Tages, und mit ihm jeden Fehler, den Omarchy
+  danach an einem Sperrbildschirm behebt.
+- **Sie scheitert sicher.** Sieht `LockView.qml` nicht mehr so aus wie
+  erwartet oder kommt die Kopie nicht hoch, verschwindet sie, und Omarchys
+  eigener Sperrbildschirm übernimmt wieder, ohne Tastatur. Eine Sperre ohne
+  Tastatur lässt sich mit einer USB-Tastatur überwinden; eine Sperre, die
+  nicht lädt, sperrt nichts.
+- **Sie startet die Shell neu**, nach jeder Änderung. Omarchy lädt ein
+  Sperr-Plugin in einer laufenden Shell nie neu — das nähme eine aktive Sperre
+  mit sich — und behält das kompilierte QML, neue Dateien wirken also erst in
+  einer neuen Shell. Die Leiste blinkt einmal. Nie bei gesperrtem Bildschirm.
+- **Eine Augen-Taste.** Das Feld der Sperre zeigt nur Punkte, deshalb hat die
+  Tastatur links neben der Leertaste eine Taste mit einem Auge: Sie zeigt das
+  Passwort im Feld, bis sie wieder angetippt wird oder 15 Sekunden ohne Tippen
+  vergehen.
+
+```bash
+cd ~/omarchy-steam-deck-oled/files
+sudo install -m 644 usr/local/share/deck-touch-keyboard/LockTouchKeyboard.qml /usr/local/share/deck-touch-keyboard/
+sudo install -m 755 usr/local/bin/deck-lock-keyboard /usr/local/bin/
+sudo install -m 644 etc/systemd/user/deck-lock-keyboard.path /etc/systemd/user/
+sudo install -m 644 etc/systemd/user/deck-lock-keyboard.service /etc/systemd/user/
+```
+
+Die beiden Units, wie oben installiert:
+
+**`/etc/systemd/user/deck-lock-keyboard.path`**
+
+```ini
+[Unit]
+Description=Watch Omarchy's lock screen and the touch keyboard
+
+[Path]
+PathChanged=/usr/share/omarchy/shell/plugins/lock
+PathChanged=/usr/local/share/deck-touch-keyboard
+Unit=deck-lock-keyboard.service
+
+[Install]
+WantedBy=default.target
+```
+
+**`/etc/systemd/user/deck-lock-keyboard.service`**
+
+```ini
+[Unit]
+Description=Keep the touch keyboard in Omarchy's lock screen
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/deck-lock-keyboard
+
+[Install]
+WantedBy=graphical-session.target
+```
+
+Der Dienst läuft außerdem bei jeder Anmeldung, für ein Update, das ohne
+laufenden Desktop passiert ist; hat sich nichts geändert, tut er nichts. Er
+wartet, bis pacman fertig ist, bevor er das Plugin liest, denn ein Update
+schreibt es Datei für Datei.
+
+Einschalten, **als dein Benutzer, ohne sudo**, und die Kopie einmal bauen:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable deck-lock-keyboard.path deck-lock-keyboard.service
+systemctl --user start deck-lock-keyboard.path
+deck-lock-keyboard
+```
+
+Erwartet: Die Leiste blinkt, und `The touch keyboard is in the lock screen
+(…/<user>.lock).` `omarchy plugin list` zeigt `<user>.lock` an und
+`omarchy.lock` aus.
+
+Testen: Omarchy-Menü → System → Lock. Die Tastatur sitzt unter dem Feld;
+darauf tippen, das Auge probieren, mit Enter entsperren. Tippst du auf einer
+echten Tastatur, verschwindet die Touch-Tastatur; ein Tipp auf den Bildschirm
+holt sie zurück.
+
+Zurück zu Omarchys eigenem Sperrbildschirm:
+
+```bash
+systemctl --user disable --now deck-lock-keyboard.path
+deck-lock-keyboard --remove
+```
+
+---
+
 ## Das Prüfskript `deck-health`
 
 Der Boot-Wächter hinter Phase 2 greift ein. Dieses hier greift **nicht** ein — es misst nur
-und sagt dir, was nicht stimmt. Fünfzehn Prüfungen, die den tatsächlichen Zustand messen — nicht, ob ein Paket
-installiert ist:
+und sagt dir, was nicht stimmt. Sechzehn Prüfungen, die den tatsächlichen
+Zustand messen — nicht, ob ein Paket installiert ist:
 
 1. Neptune-Kernel läuft
 2. `BOOT_ORDER` zeigt zuerst darauf
@@ -1179,9 +1467,10 @@ installiert ist:
 10. SteamOS-Update-Ersatz vorhanden
 11. Boot-Wächter aktiv
 12. `/boot` eingehängt
-13. Entsperren ohne Tastatur eingerichtet
-14. interne Soundkarte erkannt
-15. Helligkeit regelbar
+13. Entsperren ohne Tastatur eingerichtet (Phase 7.3, oder buffyboard aus 7.4)
+14. Touch-Tastatur im Sperrbildschirm, aktuell, und ihr Wächter an (Phase 8)
+15. interne Soundkarte erkannt
+16. Helligkeit regelbar
 
 ```bash
 sudo tee /usr/local/bin/deck-health > /dev/null << 'DECKEOF'
@@ -1241,9 +1530,24 @@ systemctl is-active --quiet deck-boot-guard.path \
 mountpoint -q /boot && say 1 "Boot-Partition eingehaengt" \
                     || say 0 "Boot-Partition nicht eingehaengt"
 
-[ -f /etc/initcpio/hooks/buffyboard ] && [ -f /etc/mkinitcpio.conf.d/zz-deck-unlock.conf ] \
-  && say 1 "Entsperren ohne Tastatur eingerichtet" \
-  || say 0 "Entsperren ohne Tastatur fehlt"
+# Omarchy 4.6+ (omarchy-splash): die QML-Tastatur; davor: buffyboard.
+if [ -f /etc/mkinitcpio.conf.d/zz-deck-unlock.conf ] && {
+     { [ -f /etc/initcpio/install/deck-touch-keyboard ] && [ -f /usr/local/share/deck-touch-keyboard/TouchKeyboard.qml ] &&
+       [ -f /usr/local/share/deck-touch-keyboard/TouchKeyboardState.js ]; } ||
+     [ -f /etc/initcpio/hooks/buffyboard ]; }; then
+  say 1 "Entsperren ohne Tastatur eingerichtet"
+else
+  say 0 "Entsperren ohne Tastatur fehlt"
+fi
+
+# Die Tastatur im Sperrbildschirm: eine aktuelle Kopie von Omarchys Sperre und
+# der Waechter, der sie nach Updates neu baut.
+if systemctl --user is-enabled --quiet deck-lock-keyboard.path 2>/dev/null &&
+   deck-lock-keyboard --check 2>/dev/null; then
+  say 1 "Touch-Tastatur im Sperrbildschirm"
+else
+  say 0 "Touch-Tastatur fehlt im Sperrbildschirm (deck-lock-keyboard ausfuehren)"
+fi
 
 grep -q nau8821 /proc/asound/cards && say 1 "Interne Soundkarte erkannt" \
                                    || say 0 "Interne Soundkarte fehlt"
@@ -1339,6 +1643,16 @@ HDMI, und PipeWire meldet `auto_null`.
 - **`holo-session-select`** heißt nicht mehr `steamos-session-select`. Den
   Kompatibilitäts-Symlink liefert `steamos-alias`.
 - **unl0krs Install-Hook** findet den Touchscreen des Decks nicht.
+- **Weder sway noch Hyprland binden den Touchscreen von selbst ans Panel.**
+  sway verteilt ihn über alle Bildschirme, Hyprland legt ihn auf den Monitor
+  mit dem Fokus; so oder so landet ein Tipp um eine Vierteldrehung daneben,
+  und angedockt auf dem externen Bildschirm. An `eDP-1` gebunden, dreht sway
+  den Touch von selbst mit dem Panel (eine Kalibriermatrix obendrauf dreht ihn
+  doppelt), Hyprland braucht zusätzlich `transform = 3`. Siehe 7.3 und 8.1.
+- **Ein geändertes Sperr-Plugin wirkt erst in einer neuen Shell.** Omarchy
+  lädt ein Sperr-Plugin in einer laufenden Shell nie neu und behält das
+  kompilierte QML; das Plugin aus- und wieder einzuschalten reicht nicht.
+  Deshalb der Shell-Neustart in `deck-lock-keyboard`.
 - **PipeWire sucht nicht in `/run/pipewire`.** Valves `pipewire-sysconf`
   installiert das Hardwareprofil dorthin; auf Arch muss es nach `/etc`.
 - **Arch' `brightnessctl` bringt keine udev-Regel mit.**
@@ -1355,7 +1669,8 @@ HDMI, und PipeWire meldet `auto_null`.
 | In den Spielmodus | Omarchy-Menü → System → Game Mode (auch per Touch) |
 | Zurück | Steam-Knopf → Ein/Aus → Zum Desktop wechseln |
 | gamescope aktualisieren | `sudo pacman -S jupiter-main/gamescope` |
-| Unterwegs | herunterfahren statt schlafen legen, siehe unten |
+| Tastatur im Sperrbildschirm | folgt Omarchys Updates von selbst; `deck-health` meldet, wenn nicht |
+| Unterwegs | herunterfahren oder schlafen legen, beides geht |
 | Wenn gar nichts geht | Limine-Menü → Snapshots → obersten Eintrag |
 
 ---
@@ -1384,6 +1699,11 @@ Snapshot, denn um einen auszuwählen, müsstest du erst entsperren. Genau
 deshalb die Regel aus 7.1: USB-Tastatur anstecken, damit entsperren, dann in
 Ruhe reparieren.
 
+**Der Sperrbildschirm zeigt keine Tastatur.** Mit einer USB-Tastatur
+entsperren, dann `deck-lock-keyboard` ausführen: Es sagt, was nicht stimmt,
+oder baut die Kopie neu. Omarchys eigener Sperrbildschirm ohne Tastatur kommt
+mit `deck-lock-keyboard --remove` zurück.
+
 **Ganz zurück zu SteamOS.** Valves Wiederherstellungsabbild auf einen Stick
 schreiben, davon starten, „Reimage Steam Deck" wählen. Das löscht die SSD
 vollständig und stellt den Auslieferungszustand her — von Omarchy und der
@@ -1397,50 +1717,6 @@ Verschlüsselung bleibt nichts übrig. Suchbegriff bei Valve:
 ---
 
 ## Was offen bleibt
-
-**Sperrbildschirm ohne Tastatur.** Sperrst du im Desktopmodus den Bildschirm
-und nimmst das Deck danach vom Dock, kommst du nicht mehr hinein: Omarchys
-Sperrbildschirm ist ein Quickshell-Plugin ohne Bildschirmtastatur. Die
-Touch-Tastatur aus Phase 7 sitzt im initramfs und hilft nur bei der
-LUKS-Abfrage, also nur beim Kaltstart.
-
-Praktisch trifft einen das seltener, als es klingt:
-
-- **Einen Untätigkeits-Timer gibt es nicht.** `hypridle` läuft auf Omarchy
-  nicht; der Bildschirm sperrt sich also nie von selbst.
-- Die einzige automatische Sperre ist `omarchy-sleep-lock.service`. Sie lauscht
-  über `omarchy-system-sleep-monitor` auf `PrepareForSleep` und sperrt **vor
-  dem Suspend** — bedingungslos, anders als das Power-Menü, das vorher
-  `omarchy-toggle-enabled suspend-off` abfragt.
-- Es ist eine **User**-Unit mit `PartOf=graphical-session.target` und
-  `ConditionEnvironment=WAYLAND_DISPLAY`, hängt also an der Hyprland-Sitzung.
-  Im Spielmodus läuft die nicht, dort sollte die Sperre folglich nicht greifen.
-  Nachgemessen haben wir das nicht.
-
-Am Schreibtisch hängt ohnehin eine Tastatur am Dock, und unterwegs hilft
-Herunterfahren statt Schlafenlegen — dann greift die LUKS-Abfrage mit der
-Touch-Tastatur. Wem das zu wacklig ist, der hat drei Wege:
-
-1. **Sperre vor dem Schlafen abschalten.** Überlebt Updates.
-
-   ```bash
-   systemctl --user mask --now omarchy-sleep-lock.service
-   ```
-
-2. **Bedingt sperren.** Die Unit maskieren und durch einen eigenen Monitor
-   ersetzen, der vor dem Sperren prüft, ob eine echte Tastatur am Gerät hängt.
-   Abgedockt schläft das Deck dann ungesperrt, gedockt verhält es sich wie
-   bisher. Klein, aber man muss erst herausfinden, was das Deck intern alles
-   als Tastatur meldet — die beiden Einschaltknopf-Geräte reden mit.
-
-3. **Tastatur in den Sperrbildschirm bauen.** `LockView.qml` unter
-   `/usr/share/omarchy/shell/plugins/lock/` exportiert `submitPassword(string)`,
-   `passwordTextEdited(string)`, `forcePasswordFocus()` und `clearPassword()` —
-   eine Bildschirmtastatur könnte das also von innen füttern. Der Pfad gehört
-   dem Paket und wird bei Updates überschrieben; es bräuchte zusätzlich einen
-   Weg, Plugins nutzerseitig zu überlagern.
-
-Wir haben nichts davon gemacht und leben mit Weg null.
 
 **WLAN und Bandwahl.** Lässt NetworkManager das Band frei wählen, versucht das
 Deck in ein 5-GHz-Netz zu wechseln, auch wenn dieses viel schwächer ist als das
@@ -1461,14 +1737,17 @@ Beteiligt sind vermutlich auch 802.11r (Schnellroaming) und der WPA2/WPA3-
 Beides lässt sich an einer FRITZ!Box abschalten, betrifft dann aber alle
 Geräte.
 
-**Drehung in unl0kr.** Der Quelltext von buffybox enthält die Drehlogik
+**Drehung in unl0kr** (nur für ein Omarchy vor 4.6, Phase 7.4). Der Quelltext
+von buffybox enthält die Drehlogik
 (`lv_display_set_rotation`) in buffyboard. Sie nach unl0kr zurückzuportieren
 wäre überschaubar — dann bekäme man ein vollwertiges Entsperrfenster statt
 Prompt plus Tastatur. Wir haben es nicht gebraucht.
 
-**Umlaute und Sonderzeichen in der Passphrase.** Lösbar, indem man
-buffyboard mit deutschem Layout baut und die Konsolenbelegung passend setzt.
-Nicht versucht.
+**Akzente in der Passphrase.** Ab Omarchy 4.6 hat die Tastatur die
+deutschen Umlaute, ß und zwei Seiten Sonderzeichen; Buchstaben wie é oder ñ
+bräuchten eine Zeile per langem Druck, die sie nicht hat. Auf dem Weg mit
+buffyboard lösbar, indem man buffyboard mit passendem Layout baut und die
+Konsolenbelegung passend setzt. Nicht versucht.
 
 ---
 
@@ -1480,5 +1759,6 @@ Deck-Pakete offen und einzeln installierbar sind, und an die
 auseinandernehmen lässt, ohne zu zerbrechen.
 
 Entstanden an zwei Abenden im Oktober 2026, im Wechsel zwischen einem Menschen
-mit einem Steam Deck und Claude. Mehrere Sackgassen inklusive — die
+mit einem Steam Deck und Claude; die Tastatur für den Entsperr-Prompt von
+Omarchy 4.6 und den Sperrbildschirm kam an einem Nachmittag im Dezember dazu. Mehrere Sackgassen inklusive — die
 interessanten Stellen sind oben unter „Fallen" vermerkt.

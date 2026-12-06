@@ -18,7 +18,10 @@ stay on upstream, we have to live with what upstream does.
 The [`files/`](files/) directory mirrors the finished configuration at the
 paths it belongs at, so you can copy a file instead of retyping it. **The guide
 below is the source of truth** — the files are extracted from it, and anything
-that needs explaining is explained here, not in a comment.
+that needs explaining is explained here, not in a comment. The exception is the
+touch keyboard of Phases 7 and 8: its QML and scripts are too long to type out,
+so they live only in `files/`, and the guide installs them from there and says
+what they do.
 
 ---
 
@@ -29,12 +32,14 @@ that needs explaining is explained here, not in a comment.
 | Base | Omarchy 4 (Arch + Hyprland), LUKS-encrypted, btrfs with snapshots |
 | Kernel | Valve's `linux-neptune-618` — fan control, charge limit, TDP |
 | Game mode | Valve's actual gamescope session with Steam, switching both ways |
-| Unlocking | on-screen keyboard on the touchscreen, correctly rotated |
+| Unlocking | on-screen keyboard on the touchscreen, at boot and on the lock screen |
 | Audio | internal speakers, headphone jack, mic with Valve's noise suppression |
 | Safeguards | guards against update regressions, a `deck-health` check script |
 
 Tested on **10 October 2026** on a **Steam Deck OLED (Galileo)**, BIOS F7G0114,
-with Omarchy 4.0.4 and `linux-neptune-618` 6.18.53.valve1.
+with Omarchy 4.0.4 and `linux-neptune-618` 6.18.53.valve1. The touch keyboard
+for Omarchy 4.6's unlock prompt and for the lock screen (Phases 7.3 and 8) was
+tested on **6 December 2026** with Omarchy 4.6.0.
 
 Almost all of it should apply to the LCD model (Jupiter) too; the device names
 and the fan curve differ, the logic does not.
@@ -150,14 +155,19 @@ In the installer:
 
 ### The passphrase
 
-You will later type it on an **on-screen keyboard with a US layout**. Stick to:
+You will later type it on an **on-screen keyboard**, at every boot and on the
+lock screen. On Omarchy 4.6 and later (Phase 7.3) it has the keys of your
+layout — QWERTZ with ä, ö, ü and ß for German, QWERTY otherwise — plus two
+pages of common symbols, and types exactly what is printed on a key. Anything
+you find there works; accented letters such as é or ñ are not there.
 
-- **allowed:** lowercase `a` through `x`, digits, spaces
-- **forbidden:** `y`, `z`, accented characters, anything symbolic
+On an older Omarchy the keyboard is buffyboard (Phase 7.4), which sends **US
+keyboard scancodes**. Stick to lowercase `a` through `x`, digits and spaces
+then: `y`, `z`, accented characters and symbols come out differently.
 
-Long and boring beats short and cryptic. Four ordinary words with spaces are
-safer than eight characters of line noise — and far more pleasant on a
-touchscreen.
+Either way, long and boring beats short and cryptic. Four ordinary words with
+spaces are safer than eight characters of line noise — and far more pleasant on
+a touchscreen.
 
 After first boot: **no `omarchy-update` yet.** Phase 2 first.
 
@@ -881,7 +891,166 @@ while undocked, and `brightnessctl set 50%` running on the desktop without
 The delicate part. It modifies the initramfs — the very piece of software that
 unlocks your encrypted disk.
 
-### Why buffyboard and not unl0kr
+**Which way depends on your Omarchy.** Since Omarchy 4.6, Plymouth no longer
+draws the unlock prompt: `omarchy-splash` does, with sway and Quickshell inside
+the initramfs, and the prompt itself is a QML file. A touch keyboard can go
+straight into it (7.3). Before 4.6, Plymouth draws the prompt and nothing can
+go into it; there, buffyboard draws a keyboard on the text console instead
+(7.4). An install made today is on 4.6 or later.
+
+### 7.1 Safety net
+
+```bash
+sudo omarchy-snapshot create
+```
+
+Every snapshot stores **its own copy of the kernel image including the
+initramfs** and appears in the Limine menu. That is a complete way back,
+unrelated to your new initramfs — and selectable with the D-pad.
+
+Keep a USB keyboard attached throughout the test.
+
+### 7.2 Which way
+
+The hooks your image is built with, as mkinitcpio puts them together:
+
+```bash
+bash -c 'source /etc/mkinitcpio.conf
+for f in /etc/mkinitcpio.conf.d/*.conf; do source "$f"; done
+echo "${HOOKS[*]}"'
+```
+
+- `omarchy-splash` in the list: **7.3**.
+- `plymouth` in the list on an Omarchy before 4.6 (`omarchy version`): **7.4**.
+- `plymouth` on 4.6 or later: Omarchy falls back to Plymouth while sway, seatd
+  or Quickshell are missing, as they are halfway through an update. Finish the
+  update with `omarchy-update` and look again rather than taking 7.4.
+
+### 7.3 Omarchy 4.6 and later: a keyboard in the unlock prompt
+
+What you get, and why it is built the way it is:
+
+- **A keyboard inside Omarchy's own prompt.** `deck-touch-keyboard`, a small
+  mkinitcpio hook, runs right after `omarchy-splash`. It takes the `Splash.qml`
+  that hook has just put into the image and appends the keyboard to it — at
+  every build, from the `Splash.qml` of the day, so Omarchy's updates to the
+  prompt keep arriving. Should `Splash.qml` no longer look the way the hook
+  expects, the image keeps Omarchy's prompt untouched and the build says so in
+  a warning: a missing keyboard can be got past with a USB one, a broken prompt
+  cannot.
+- **It types characters, not keys.** The keyboard puts text straight into the
+  prompt's password — no `uinput`, no keymap, no scancodes. A key types what is
+  printed on it; with a German layout it is QWERTZ with ä, ö, ü and ß. With
+  more than one layout in `/etc/vconsole.conf`, a layout key switches between
+  them.
+- **It gets out of the way.** It shows while the password field is up, hides
+  as soon as a real keyboard types or its own hide key is tapped, and comes
+  back with the next touch. Keys show no magnified preview, so the password
+  cannot be read off the glass; the prompt's own eye shows what you typed.
+- **The touchscreen is tied to the panel.** The hook also gives the image's
+  sway one line, `input type:touch map_to_output eDP-1`. Without it sway
+  spreads the touchscreen over all displays together and unturned: a tap lands
+  a quarter turn away from the finger, and docked mostly on the external
+  display's copy of the prompt. Tied to the panel, sway turns touch along with
+  the picture by itself. The line goes in only on a Deck (`Jupiter` or
+  `Galileo`).
+
+The keyboard's QML is too long to type out here. It comes from this
+repository's [`files/`](files/), like the hook:
+
+```bash
+git clone https://github.com/pixelriot/omarchy-steam-deck-oled.git ~/omarchy-steam-deck-oled
+cd ~/omarchy-steam-deck-oled/files
+sudo install -d /usr/local/share/deck-touch-keyboard
+sudo install -m 644 usr/local/share/deck-touch-keyboard/TouchKeyboard.qml /usr/local/share/deck-touch-keyboard/
+sudo install -m 644 usr/local/share/deck-touch-keyboard/TouchKeyboardState.js /usr/local/share/deck-touch-keyboard/
+sudo install -m 644 etc/initcpio/install/deck-touch-keyboard /etc/initcpio/install/
+```
+
+One command per line, on purpose: a long line pasted into a narrow terminal
+can come apart into several commands, and then half the files are missing.
+
+**`/etc/mkinitcpio.conf.d/zz-deck-unlock.conf`** puts the hook in its place.
+The same file serves 7.4: without `omarchy-splash` it drops Plymouth and slots
+buffyboard in instead.
+
+```bash
+sudo tee /etc/mkinitcpio.conf.d/zz-deck-unlock.conf > /dev/null << 'DECKEOF'
+# A touch keyboard at the disk unlock prompt.
+#
+# Omarchy 4.6 and later draw the prompt with omarchy-splash (sway and
+# Quickshell): deck-touch-keyboard adds a keyboard to it, right after it.
+# buffyboard stays out then: it would draw behind sway, unseen, and still read
+# the touchscreen, so every tap would type twice.
+#
+# Without omarchy-splash (an older Omarchy, or Plymouth standing in while
+# sway, seatd or Quickshell are missing): drop plymouth, which would cover the
+# console, and slot buffyboard in before encrypt.
+_deck_hooks=()
+if [[ " ${HOOKS[*]} " == *" omarchy-splash "* ]]; then
+    for _deck_h in "${HOOKS[@]}"; do
+        _deck_hooks+=("$_deck_h")
+        if [ "$_deck_h" = "omarchy-splash" ]; then
+            _deck_hooks+=(deck-touch-keyboard)
+        fi
+    done
+else
+    for _deck_h in "${HOOKS[@]}"; do
+        if [ "$_deck_h" = "plymouth" ]; then
+            continue
+        fi
+        if [ "$_deck_h" = "encrypt" ]; then
+            _deck_hooks+=(buffyboard)
+        fi
+        _deck_hooks+=("$_deck_h")
+    done
+fi
+HOOKS=("${_deck_hooks[@]}")
+unset _deck_hooks _deck_h
+DECKEOF
+sudo bash -n /etc/mkinitcpio.conf.d/zz-deck-unlock.conf && echo "Syntax OK"
+```
+
+> **buffyboard has to stay out.** Next to `omarchy-splash` it would draw behind
+> sway, unseen, and still read the touchscreen: every tap would type twice.
+> **Coming from 7.4** on an older Omarchy, replace your old
+> `zz-deck-unlock.conf` with this one. buffyboard's two hook files can stay;
+> nothing calls them any more.
+
+**Build and verify:**
+
+```bash
+sudo mount /boot          # "already mounted" is fine
+sudo limine-mkinitcpio
+```
+
+For every kernel, `[deck-touch-keyboard]` must follow `[omarchy-splash]`, and
+no warning starting with `deck-touch-keyboard:` may appear under it. Such a
+warning means the image was built **without** a keyboard: fix what it names and
+build again before you reboot. Then look inside:
+
+```bash
+sudo objcopy -O binary --only-section=.initrd \
+  /boot/EFI/Linux/omarchy_linux-neptune-618.efi /tmp/initrd.img
+lsinitcpio -l /tmp/initrd.img | grep -E 'TouchKeyboard|omarchy-splash/sway.conf'
+```
+
+Expected: `TouchKeyboard.qml` and `TouchKeyboardState.js` under
+`usr/lib/omarchy-splash/ui/`, and `usr/lib/omarchy-splash/sway.conf`.
+
+**Reboot.** Logo, password field, keyboard below. Docked, the prompt shows on
+the external display too, with a keyboard of its own; taps on the Deck land on
+the Deck's. If something goes wrong: hold Power for ten seconds, then in the
+Limine menu use the D-pad to reach **Snapshots** and pick the top entry.
+
+> **Optional, but worth it:** when the splash cannot start, the prompt falls
+> back to the text console, which lies sideways like everything else on the
+> panel. "Make the console rotation permanent" from 7.4 turns it upright; it
+> needs nothing else from there.
+
+### 7.4 Before Omarchy 4.6: buffyboard
+
+#### Why buffyboard and not unl0kr
 
 Both come from the same project (**buffybox**, postmarketOS).
 
@@ -900,19 +1069,7 @@ the source). buffyboard has it — and even picks up the value from
 The Deck's panel is mounted in portrait. Without rotation, everything lies
 sideways.
 
-### 7.1 Safety net
-
-```bash
-sudo omarchy-snapshot create
-```
-
-Every snapshot stores **its own copy of the kernel image including the
-initramfs** and appears in the Limine menu. That is a complete way back,
-unrelated to your new initramfs — and selectable with the D-pad.
-
-Keep a USB keyboard attached throughout the test.
-
-### 7.2 Determine the console rotation
+#### Determine the console rotation
 
 ```bash
 echo 1 | sudo tee /sys/class/graphics/fbcon/rotate_all
@@ -926,7 +1083,7 @@ For the OLED Deck, **`1`** is correct (90° clockwise). Try values `0` through
 `3`; the change takes effect instantly. On the LCD model (Jupiter) a different
 value may be right — try it rather than copying the `1`.
 
-### 7.3 Install buffyboard and test it safely
+#### Install buffyboard and test it safely
 
 ```bash
 yay -S buffyboard
@@ -954,9 +1111,11 @@ On layout: buffyboard sends **US keyboard scancodes**. With a German console
 layout, `y` and `z` are swapped and symbols land elsewhere. Hence the passphrase
 restriction from Phase 1.
 
-### 7.4 Wiring it into the initramfs
+#### Wiring it into the initramfs
 
-buffyboard ships no mkinitcpio hook. Three files are needed.
+buffyboard ships no mkinitcpio hook. Two files are needed, and
+`zz-deck-unlock.conf` from 7.3, which slots buffyboard in when there is no
+`omarchy-splash`.
 
 **First check what your decryption hook is called:**
 
@@ -965,7 +1124,7 @@ grep '^HOOKS' /etc/mkinitcpio.conf
 ```
 
 It must say `encrypt`. If yours says `sd-encrypt` (the systemd variant),
-replace `encrypt` in the third file below with `sd-encrypt` — otherwise the
+replace `encrypt` in `zz-deck-unlock.conf` with `sd-encrypt` — otherwise the
 loop inserts **nothing at all**, silently, the build succeeds, and you find out
 at the next boot.
 
@@ -1040,29 +1199,12 @@ DECKEOF
 
 > **Why `-r 1` when buffyboard reads the rotation from fbcon anyway?** Because
 > the two work together and the flag is the belt to the braces: should the
-> kernel command line from 7.5 ever get lost, the keyboard still comes up the
-> right way round. Both paths set the same value; they do not conflict. **On
-> the LCD Deck** put the value you determined in 7.2 here, not a blind `1`.
+> kernel command line from "Make the console rotation permanent" ever get lost,
+> the keyboard still comes up the right way round. Both paths set the same
+> value; they do not conflict. **On the LCD Deck** put the value you determined
+> under "Determine the console rotation" here, not a blind `1`.
 
-**`/etc/mkinitcpio.conf.d/zz-deck-unlock.conf`**
-
-```bash
-sudo tee /etc/mkinitcpio.conf.d/zz-deck-unlock.conf > /dev/null << 'DECKEOF'
-# Drop plymouth from the initramfs and slot buffyboard in before encrypt.
-_deck_hooks=()
-for _deck_h in "${HOOKS[@]}"; do
-    if [ "$_deck_h" = "plymouth" ]; then
-        continue
-    fi
-    if [ "$_deck_h" = "encrypt" ]; then
-        _deck_hooks+=(buffyboard)
-    fi
-    _deck_hooks+=("$_deck_h")
-done
-HOOKS=("${_deck_hooks[@]}")
-unset _deck_hooks _deck_h
-DECKEOF
-```
+**`/etc/mkinitcpio.conf.d/zz-deck-unlock.conf`**: the file from 7.3, as it is.
 
 mkinitcpio sources these three files rather than executing them, so they need
 no execute bit. Check:
@@ -1081,7 +1223,7 @@ sudo bash -n /etc/mkinitcpio.conf.d/zz-deck-unlock.conf && echo "Syntax OK"
 > The loop rewrites the hook list rather than hard-coding it. If Omarchy changes
 > its hooks, this adapts.
 
-### 7.5 Make the console rotation permanent
+#### Make the console rotation permanent
 
 ```bash
 sudo tee -a /etc/default/limine > /dev/null << 'EOF'
@@ -1090,7 +1232,7 @@ EOF
 sudo bash -n /etc/default/limine && echo "Syntax OK"
 ```
 
-### 7.6 Build and verify
+#### Build and verify
 
 ```bash
 sudo mount /boot          # "already mounted" is fine
@@ -1122,7 +1264,7 @@ ls -l /dev/uinput
 If one of the HID modules is missing, however, the touchscreen will not respond
 later.
 
-### 7.7 Reboot
+#### Reboot
 
 Prompt on top, keyboard below, both upright.
 
@@ -1131,11 +1273,145 @@ the D-pad to reach **Snapshots** and pick the top entry.
 
 ---
 
+## Phase 8 — The lock screen
+
+Lock the screen on the desktop, take the Deck off the dock, and without this
+phase you are locked out: Omarchy's lock screen has no on-screen keyboard, and
+the one from Phase 7 lives in the initramfs, at the unlock prompt of a cold
+boot. And there is one lock you do not choose: Omarchy locks the screen before
+every suspend.
+
+### 8.1 Tie the touchscreen to the panel
+
+Hyprland, too, leaves the touchscreen untied by default (`[[Auto]]`): a tap
+lands on whichever monitor has focus — docked, the external one — and it does
+not turn touch along with the panel. Both go into `~/.config/hypr/input.lua`,
+the place for your own input settings:
+
+```bash
+cat >> ~/.config/hypr/input.lua << 'EOF'
+
+-- Steam Deck: the touchscreen lies on the internal panel, turned with it
+-- (transform 3, as the panel itself).
+hl.config({
+  input = {
+    touchdevice = {
+      output = "eDP-1",
+      transform = 3,
+    },
+  },
+})
+EOF
+hyprctl getoption input:touchdevice:output
+hyprctl getoption input:touchdevice:transform
+```
+
+Expected: `eDP-1` and `3`. Hyprland picks the file up at once. Test it on the
+desktop: tap something on the Deck's screen — a window, the clock in the bar —
+and the thing under your finger must react. **On the LCD Deck** use the
+transform your `eDP-1` has in `hyprctl monitors`.
+
+### 8.2 A keyboard in the lock screen
+
+Omarchy's lock screen is a plugin of its shell (`omarchy.lock`), and Omarchy
+lets a user's copy of a built-in plugin stand in for it (`omarchy plugin
+clone`). `deck-lock-keyboard` makes such a copy,
+`~/.config/omarchy/plugins/<user>.lock/`, from Omarchy's own files plus the
+keyboard — the same `TouchKeyboard.qml` as in Phase 7, behind
+`LockTouchKeyboard.qml`, which hands it the lock's password field. PAM, the
+fingerprint reader and the lock itself stay Omarchy's code.
+
+- **It follows Omarchy's updates.** A path unit watches the lock plugin and the
+  keyboard's files; whenever either changes, the copy is made again from the
+  new ones. A copy made once by hand would keep the lock screen of that day
+  forever, and with it every bug Omarchy fixes in a lock screen afterwards.
+- **It fails safe.** If `LockView.qml` no longer looks the way the script
+  expects, or the copy does not come up, the copy goes and Omarchy's own lock
+  screen takes over again, without a keyboard. A lock without a keyboard can be
+  got past with a USB one; a lock that does not load locks nothing.
+- **It restarts the shell** after every change. Omarchy never reloads a lock
+  plugin in a running shell — reloading one would take a lock that is up down
+  with it — and keeps the QML it compiled, so new files only take effect in a
+  new shell. The bar blinks once. Never while the screen is locked.
+- **An eye key.** The lock's field only ever shows dots, so the keyboard has a
+  key with an eye, left of the space bar: it shows the password in the field
+  until it is tapped again or 15 seconds pass without typing.
+
+```bash
+cd ~/omarchy-steam-deck-oled/files
+sudo install -m 644 usr/local/share/deck-touch-keyboard/LockTouchKeyboard.qml /usr/local/share/deck-touch-keyboard/
+sudo install -m 755 usr/local/bin/deck-lock-keyboard /usr/local/bin/
+sudo install -m 644 etc/systemd/user/deck-lock-keyboard.path /etc/systemd/user/
+sudo install -m 644 etc/systemd/user/deck-lock-keyboard.service /etc/systemd/user/
+```
+
+The two units, as installed above:
+
+**`/etc/systemd/user/deck-lock-keyboard.path`**
+
+```ini
+[Unit]
+Description=Watch Omarchy's lock screen and the touch keyboard
+
+[Path]
+PathChanged=/usr/share/omarchy/shell/plugins/lock
+PathChanged=/usr/local/share/deck-touch-keyboard
+Unit=deck-lock-keyboard.service
+
+[Install]
+WantedBy=default.target
+```
+
+**`/etc/systemd/user/deck-lock-keyboard.service`**
+
+```ini
+[Unit]
+Description=Keep the touch keyboard in Omarchy's lock screen
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/deck-lock-keyboard
+
+[Install]
+WantedBy=graphical-session.target
+```
+
+The service also runs at every login, for an update made while no desktop was
+running; when nothing has changed it does nothing. It waits for pacman to
+finish before it reads the plugin, which an update writes file by file.
+
+Switch it on, **as your user, without sudo**, and make the copy once:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable deck-lock-keyboard.path deck-lock-keyboard.service
+systemctl --user start deck-lock-keyboard.path
+deck-lock-keyboard
+```
+
+Expected: the bar blinks, and `The touch keyboard is in the lock screen
+(…/<user>.lock).` `omarchy plugin list` shows `<user>.lock` on and
+`omarchy.lock` off.
+
+Test it: Omarchy menu → System → Lock. The keyboard sits under the field; type
+on it, try the eye, unlock with Enter. Type on a real keyboard and the touch
+one goes; tap the screen and it is back.
+
+Back to Omarchy's own lock screen:
+
+```bash
+systemctl --user disable --now deck-lock-keyboard.path
+deck-lock-keyboard --remove
+```
+
+---
+
 ## The `deck-health` check script
 
 The boot guard behind Phase 2 intervenes. This one does **not** — it only
-measures and tells you what is off. Fifteen checks that measure the actual state — not whether a package is
-installed:
+measures and tells you what is off. Sixteen checks that measure the actual
+state — not whether a package is installed:
 
 1. Neptune kernel running
 2. `BOOT_ORDER` points at it first
@@ -1149,9 +1425,10 @@ installed:
 10. SteamOS update stand-in in place
 11. boot guard active
 12. `/boot` mounted
-13. keyboard-less unlocking wired up
-14. internal sound card detected
-15. brightness controllable
+13. keyboard-less unlocking wired up (Phase 7.3, or buffyboard from 7.4)
+14. touch keyboard in the lock screen, current, and its watcher on (Phase 8)
+15. internal sound card detected
+16. brightness controllable
 
 ```bash
 sudo tee /usr/local/bin/deck-health > /dev/null << 'DECKEOF'
@@ -1211,9 +1488,24 @@ systemctl is-active --quiet deck-boot-guard.path \
 mountpoint -q /boot && say 1 "boot partition mounted" \
                     || say 0 "boot partition not mounted"
 
-[ -f /etc/initcpio/hooks/buffyboard ] && [ -f /etc/mkinitcpio.conf.d/zz-deck-unlock.conf ] \
-  && say 1 "keyboard-less unlocking wired up" \
-  || say 0 "keyboard-less unlocking missing"
+# Omarchy 4.6+ (omarchy-splash): the QML keyboard; before that: buffyboard.
+if [ -f /etc/mkinitcpio.conf.d/zz-deck-unlock.conf ] && {
+     { [ -f /etc/initcpio/install/deck-touch-keyboard ] && [ -f /usr/local/share/deck-touch-keyboard/TouchKeyboard.qml ] &&
+       [ -f /usr/local/share/deck-touch-keyboard/TouchKeyboardState.js ]; } ||
+     [ -f /etc/initcpio/hooks/buffyboard ]; }; then
+  say 1 "keyboard-less unlocking wired up"
+else
+  say 0 "keyboard-less unlocking missing"
+fi
+
+# The lock screen's keyboard: a current copy of Omarchy's lock, and the
+# watcher that remakes it after updates.
+if systemctl --user is-enabled --quiet deck-lock-keyboard.path 2>/dev/null &&
+   deck-lock-keyboard --check 2>/dev/null; then
+  say 1 "touch keyboard in the lock screen"
+else
+  say 0 "touch keyboard missing from the lock screen (run deck-lock-keyboard)"
+fi
 
 grep -q nau8821 /proc/asound/cards && say 1 "internal sound card detected" \
                                    || say 0 "internal sound card missing"
@@ -1306,6 +1598,16 @@ PipeWire reports `auto_null`.
 - **`holo-session-select`** is the new name of `steamos-session-select`. The
   compatibility symlink comes from `steamos-alias`.
 - **unl0kr's install hook** does not find the Deck's touchscreen.
+- **Neither sway nor Hyprland ties the touchscreen to the panel by itself.**
+  sway spreads it over all displays, Hyprland puts it on the focused monitor;
+  either way a tap lands a quarter turn off, and docked on the external
+  display. Tied to `eDP-1`, sway turns touch with the panel by itself (a
+  calibration matrix on top turns it twice), while Hyprland needs
+  `transform = 3` as well. See 7.3 and 8.1.
+- **A changed lock screen plugin only takes effect in a new shell.** Omarchy
+  never reloads a lock plugin in a running shell and keeps the QML it compiled;
+  switching the plugin off and on is not enough. Hence the shell restart in
+  `deck-lock-keyboard`.
 - **PipeWire does not search `/run/pipewire`.** Valve's `pipewire-sysconf`
   installs the hardware profile there; on Arch it has to go to `/etc`.
 - **Arch's `brightnessctl` ships no udev rule.**
@@ -1322,7 +1624,8 @@ PipeWire reports `auto_null`.
 | Into game mode | Omarchy menu → System → Game Mode (touch works) |
 | Back | Steam button → Power → Switch to Desktop |
 | Update gamescope | `sudo pacman -S jupiter-main/gamescope` |
-| On the road | shut down rather than suspend, see below |
+| Lock screen keyboard | follows Omarchy's updates by itself; `deck-health` says when not |
+| On the road | shutting down or suspending, both fine |
 | When nothing works | Limine menu → Snapshots → top entry |
 
 ---
@@ -1350,6 +1653,11 @@ helps here, because choosing one would require unlocking first. That is exactly
 why 7.1 says to keep a USB keyboard attached: unlock with it, then repair at
 your leisure.
 
+**The lock screen shows no keyboard.** Unlock with a USB keyboard, then run
+`deck-lock-keyboard`: it says what is wrong, or makes the copy again. Omarchy's
+own lock screen without the keyboard comes back with
+`deck-lock-keyboard --remove`.
+
 **All the way back to SteamOS.** Write Valve's recovery image to a stick, boot
 it, choose "Reimage Steam Deck". That wipes the SSD completely and restores
 factory condition — nothing of Omarchy or the encryption survives. Search term
@@ -1362,50 +1670,6 @@ at Valve: "Steam Deck Recovery Instructions".
 ---
 
 ## Still open
-
-**Lock screen without a keyboard.** Lock the screen on the desktop, then take
-the Deck off the dock, and you are locked out for good: Omarchy's lock screen is
-a Quickshell plugin with no on-screen keyboard. The touch keyboard from Phase 7
-lives in the initramfs and only ever helps at the LUKS prompt, i.e. on a cold
-boot.
-
-In practice this bites less often than it sounds:
-
-- **There is no idle timer.** `hypridle` does not run on Omarchy, so the screen
-  never locks itself.
-- The only automatic lock is `omarchy-sleep-lock.service`. Through
-  `omarchy-system-sleep-monitor` it listens for `PrepareForSleep` and locks
-  **before suspend** — unconditionally, unlike the power menu, which checks
-  `omarchy-toggle-enabled suspend-off` first.
-- It is a **user** unit with `PartOf=graphical-session.target` and
-  `ConditionEnvironment=WAYLAND_DISPLAY`, so it is tied to the Hyprland session.
-  That session is not running in game mode, so the lock should not fire there.
-  We did not measure it.
-
-At a desk there is a keyboard on the dock anyway, and on the road shutting down
-beats suspending — that way you get the LUKS prompt with the touch keyboard. If
-that is too fragile for you, there are three ways out:
-
-1. **Turn the pre-sleep lock off entirely.** Survives updates.
-
-   ```bash
-   systemctl --user mask --now omarchy-sleep-lock.service
-   ```
-
-2. **Lock conditionally.** Mask the unit and replace it with your own monitor
-   that checks for a real keyboard before locking. Undocked the Deck then sleeps
-   unlocked, docked it behaves as before. Small, but you first have to work out
-   what the Deck reports internally as a keyboard — the two power button devices
-   join in.
-
-3. **Build a keyboard into the lock screen.** `LockView.qml` under
-   `/usr/share/omarchy/shell/plugins/lock/` exposes `submitPassword(string)`,
-   `passwordTextEdited(string)`, `forcePasswordFocus()` and `clearPassword()`, so
-   an on-screen keyboard could feed it from the inside. The path is owned by the
-   package and gets overwritten on updates; you would also need a way to shadow
-   plugins from the user side.
-
-We did none of these and live with option zero.
 
 **Wi-Fi and band selection.** Left to choose freely, NetworkManager will try to
 move the Deck onto a 5 GHz network even when it is far weaker than the 2.4 GHz
@@ -1425,14 +1689,17 @@ If the in-use entry sits below 50, that is your cause. Remedy: pin the band to
 too — the `ath11k` driver has known trouble with both. Both can be turned off on
 a typical home router, but that affects every device on it.
 
-**Rotation in unl0kr.** buffybox's source contains the rotation logic
+**Rotation in unl0kr** (only for an Omarchy before 4.6, Phase 7.4). buffybox's
+source contains the rotation logic
 (`lv_display_set_rotation`) in buffyboard. Back-porting it to unl0kr looks
 tractable — you would get a full unlock screen instead of prompt-plus-keyboard.
 We did not need it.
 
-**Accented characters and symbols in the passphrase.** Solvable by building
-buffyboard with a matching layout and setting the console keymap to match. Not
-attempted.
+**Accented characters in the passphrase.** On Omarchy 4.6 and later the
+keyboard has the German umlauts and ß and two pages of symbols; letters such as
+é or ñ would need a long-press row, which it does not have. On the buffyboard
+way, solvable by building buffyboard with a matching layout and setting the
+console keymap to match. Not attempted.
 
 ---
 
@@ -1443,5 +1710,6 @@ packages open and individually installable, and to the **Omarchy** developers fo
 an Arch distribution that can be taken this far apart without falling over.
 
 Written across two evenings in October 2026, between a human with a Steam Deck
-and Claude. Several dead ends included — the interesting ones are recorded above
+and Claude; the keyboard for Omarchy 4.6's unlock prompt and the lock screen
+followed on an afternoon in December. Several dead ends included — the interesting ones are recorded above
 under "Pitfalls".

@@ -54,9 +54,24 @@ systemctl is-active --quiet deck-boot-guard.path \
 mountpoint -q /boot && say 1 "boot partition mounted" \
                     || say 0 "boot partition not mounted"
 
-[ -f /etc/initcpio/hooks/buffyboard ] && [ -f /etc/mkinitcpio.conf.d/zz-deck-unlock.conf ] \
-  && say 1 "keyboard-less unlocking wired up" \
-  || say 0 "keyboard-less unlocking missing"
+# Omarchy 4.6+ (omarchy-splash): the QML keyboard; before that: buffyboard.
+if [ -f /etc/mkinitcpio.conf.d/zz-deck-unlock.conf ] && {
+     { [ -f /etc/initcpio/install/deck-touch-keyboard ] && [ -f /usr/local/share/deck-touch-keyboard/TouchKeyboard.qml ] &&
+       [ -f /usr/local/share/deck-touch-keyboard/TouchKeyboardState.js ]; } ||
+     [ -f /etc/initcpio/hooks/buffyboard ]; }; then
+  say 1 "keyboard-less unlocking wired up"
+else
+  say 0 "keyboard-less unlocking missing"
+fi
+
+# The lock screen's keyboard: a current copy of Omarchy's lock, and the
+# watcher that remakes it after updates.
+if systemctl --user is-enabled --quiet deck-lock-keyboard.path 2>/dev/null &&
+   deck-lock-keyboard --check 2>/dev/null; then
+  say 1 "touch keyboard in the lock screen"
+else
+  say 0 "touch keyboard missing from the lock screen (run deck-lock-keyboard)"
+fi
 
 grep -q nau8821 /proc/asound/cards && say 1 "internal sound card detected" \
                                    || say 0 "internal sound card missing"

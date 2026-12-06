@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep the touch keyboard in Omarchy's lock screen
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/deck-lock-keyboard
+
+[Install]
+WantedBy=graphical-session.target
