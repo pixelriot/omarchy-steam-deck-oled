@@ -74,7 +74,7 @@ is one documented command you can read, skip, or undo.
 
 **It explains itself.** The deliverable is a document, not an artefact. When an
 update breaks something six months from now, the reasoning sits next to every
-decision — and `deck-health` tells you which of the fifteen properties stopped
+decision — and `deck-health` tells you which of the seventeen properties stopped
 being true.
 
 The cost is real and worth stating: roughly three hours, a USB keyboard, a dock,
@@ -552,7 +552,7 @@ hyprctl reload
 A second press no longer closes the menu — use `Esc` or tap outside it.
 
 None of this applies in game mode — Omarchy is not there. That needs a service
-of its own, see Phase 4.7.
+of its own, see Phase 4.8.
 
 **You should now have:** a fan that audibly tracks load,
 `max_battery_charge_level` reading `80`, and a short press of the power button
@@ -681,7 +681,105 @@ Valve's actual updater is a compiled binary we did not take apart. The 7 is the
 convention other SteamOS-like distributions use for the same stand-in — and it
 got our setup through.
 
-### 4.6 Switching
+### 4.6 Carry the switch over to greetd
+
+Steam switches through `steamos-manager`, and `steamos-manager` knows only
+SDDM: it writes the session to start next into
+`/etc/sddm.conf.d/zzt-steamos-temp-login.conf` and ends the running one, and
+SDDM logs straight into the new one. Since 4.6, Omarchy logs in with greetd,
+which reads no SDDM file. Without this step every switch, in either direction,
+ends on Omarchy's login screen, and after the password you are back on the
+desktop. **On an Omarchy before 4.6** SDDM is still there and reads the file
+itself: skip this step.
+
+`deck-session-bridge` carries the switch over. A path unit starts it the moment
+the file appears. It reads the session, stops greetd while the old session is
+still ending, and starts greetd again with that session as its
+`initial_session`, the autologin SDDM would have done. Game mode runs
+`start-gamescope-session`, the desktop Omarchy's own `login-session`.
+
+- **Omarchy's greetd configuration stays untouched.** The bridge leaves a copy
+  with the other `[initial_session]` in `/run/deck-session-bridge/`, and a
+  drop-in for `greetd.service` uses it for exactly one start. A reboot, or
+  greetd coming back after a crash, starts greetd as `omarchy-system-login`
+  set it up: the desktop.
+- **greetd is stopped early, on purpose.** Left running, greetd starts its
+  login screen the instant the old session ends, and a greetd stopped while it
+  starts one hangs: systemd ends the screen's session worker, greetd waits for
+  an answer from it that never comes, and only systemd's SIGKILL 30 seconds
+  later ends the wait, in front of a black screen. Stopped while the old
+  session still runs, greetd ends it as at every shutdown and is gone within
+  milliseconds. Should it hang anyway, the bridge kills it after 5 seconds.
+- **It only carries real switches.** Only under greetd, only for a user whose
+  session is on the Deck's seat, only for a session it can name a command for,
+  and never for a request older than two minutes, left over from before a
+  crash. Whatever it cannot use leaves the login screen up, as without it.
+
+The script is too long to type out here; it comes from this repository's
+[`files/`](files/):
+
+```bash
+cd ~
+[ -d omarchy-steam-deck-oled ] || git clone https://github.com/pixelriot/omarchy-steam-deck-oled.git
+cd ~/omarchy-steam-deck-oled/files
+sudo install -m 755 usr/local/bin/deck-session-bridge /usr/local/bin/
+sudo install -m 644 etc/systemd/system/deck-session-bridge.path /etc/systemd/system/
+sudo install -m 644 etc/systemd/system/deck-session-bridge.service /etc/systemd/system/
+sudo install -d /etc/systemd/system/greetd.service.d
+sudo install -m 644 etc/systemd/system/greetd.service.d/30-deck-session-bridge.conf /etc/systemd/system/greetd.service.d/
+```
+
+**`/etc/systemd/system/deck-session-bridge.path`**
+
+```ini
+[Unit]
+Description=Watch for Steam's switch between game mode and the desktop
+
+[Path]
+PathExists=/etc/sddm.conf.d/zzt-steamos-temp-login.conf
+PathExists=/etc/sddm.conf.d/zzt-holo-temp-login.conf
+Unit=deck-session-bridge.service
+
+[Install]
+WantedBy=multi-user.target
+```
+
+**`/etc/systemd/system/deck-session-bridge.service`**
+
+```ini
+[Unit]
+Description=Carry Steam's switch between game mode and the desktop over to greetd
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/deck-session-bridge
+```
+
+**`/etc/systemd/system/greetd.service.d/30-deck-session-bridge.conf`**
+
+```ini
+# greetd as usual, but once with the configuration deck-session-bridge left
+# for a switch between game mode and the desktop: the next start, a restart
+# after a crash or a reboot, is greetd as Omarchy set it up again. Inline, so
+# that nothing but /bin/sh stands between the login screen and a missing file.
+[Service]
+ExecStart=
+ExecStart=/bin/sh -c 'once=/run/deck-session-bridge/greetd.toml; if [ -f "$$once" ] && mv -f "$$once" "$$once.used"; then exec greetd --config "$$once.used"; fi; exec greetd'
+```
+
+Switch it on:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now deck-session-bridge.path
+```
+
+Nothing changes for the running session: the drop-in takes effect at greetd's
+next start, and that is the bridge's to trigger. Its log, should a switch end
+on the login screen after all:
+`journalctl -b -u deck-session-bridge -u greetd`.
+
+### 4.7 Switching
 
 ```bash
 steamosctl switch-to-game-mode
@@ -702,9 +800,10 @@ Back via **Steam button → Power → Switch to Desktop**.
 > `Update complete, launching Steam...`. Then Steam's first-run setup follows
 > (language, time zone, Wi-Fi, update); its update step needs 4.5.
 
-Switching into game mode only applies to that session: SDDM deletes the temporary
-login file at every start. If game mode hangs, a reboot puts you back on the
-desktop. That is a real safety net, not an accident.
+Switching into game mode only applies to that one session: the bridge from 4.6
+takes Steam's request as it appears and hands it to greetd for a single start,
+and a request older than two minutes is dropped. If game mode hangs, a reboot
+puts you back on the desktop. That is a real safety net, not an accident.
 
 For everyday use, a clickable launcher that works without a keyboard:
 
@@ -767,7 +866,7 @@ for "Hibernate". The icon is assembled from its code point, because Nerd Font
 glyphs from the Unicode private use area rarely survive a trip through a
 clipboard intact.
 
-### 4.7 Power button in game mode
+### 4.8 Power button in game mode
 
 On the desktop, Omarchy catches the button (Phase 3). In game mode there is no
 Omarchy — there you need Valve's own daemon, or pressing it does nothing at all:
@@ -959,7 +1058,8 @@ The keyboard's QML is too long to type out here. It comes from this
 repository's [`files/`](files/), like the hook:
 
 ```bash
-git clone https://github.com/pixelriot/omarchy-steam-deck-oled.git ~/omarchy-steam-deck-oled
+cd ~
+[ -d omarchy-steam-deck-oled ] || git clone https://github.com/pixelriot/omarchy-steam-deck-oled.git
 cd ~/omarchy-steam-deck-oled/files
 sudo install -d /usr/local/share/deck-touch-keyboard
 sudo install -m 644 usr/local/share/deck-touch-keyboard/TouchKeyboard.qml /usr/local/share/deck-touch-keyboard/
@@ -1410,7 +1510,7 @@ deck-lock-keyboard --remove
 ## The `deck-health` check script
 
 The boot guard behind Phase 2 intervenes. This one does **not** — it only
-measures and tells you what is off. Sixteen checks that measure the actual
+measures and tells you what is off. Seventeen checks that measure the actual
 state — not whether a package is installed:
 
 1. Neptune kernel running
@@ -1422,13 +1522,14 @@ state — not whether a package is installed:
 7. `steamos-manager` (user) running
 8. gamescope is Valve's build
 9. gamescope excluded from upgrades
-10. SteamOS update stand-in in place
-11. boot guard active
-12. `/boot` mounted
-13. keyboard-less unlocking wired up (Phase 7.3, or buffyboard from 7.4)
-14. touch keyboard in the lock screen, current, and its watcher on (Phase 8)
-15. internal sound card detected
-16. brightness controllable
+10. game mode switch carried over to greetd (Phase 4.6; under SDDM not needed)
+11. SteamOS update stand-in in place
+12. boot guard active
+13. `/boot` mounted
+14. keyboard-less unlocking wired up (Phase 7.3, or buffyboard from 7.4)
+15. touch keyboard in the lock screen, current, and its watcher on (Phase 8)
+16. internal sound card detected
+17. brightness controllable
 
 ```bash
 sudo tee /usr/local/bin/deck-health > /dev/null << 'DECKEOF'
@@ -1476,6 +1577,17 @@ pacman -Qlq gamescope 2>/dev/null | grep -q start-gamescope-session \
 grep -q "IgnorePkg = gamescope" /etc/pacman.conf \
   && say 1 "gamescope excluded from upgrades" \
   || say 0 "gamescope not excluded"
+
+# steamos-manager switches sessions through SDDM; under greetd (Omarchy 4.6)
+# deck-session-bridge carries the switch over.
+if systemctl is-active --quiet sddm; then
+  say 1 "game mode switch (SDDM)"
+elif systemctl is-active --quiet deck-session-bridge.path &&
+     [ -f /etc/systemd/system/greetd.service.d/30-deck-session-bridge.conf ]; then
+  say 1 "game mode switch bridged to greetd"
+else
+  say 0 "game mode switch not bridged to greetd, switching ends on the login screen"
+fi
 
 h=/usr/bin/steamos-polkit-helpers/steamos-update
 [ -x "$h" ] && grep -qx 'exit 7' "$h" \
@@ -1594,7 +1706,7 @@ PipeWire reports `auto_null`.
   If either one returns success, the Deck reboots endlessly in game mode.
 - **The first start of game mode stays black for minutes.** Steam is
   downloading its game-mode client. Pressing the power button meanwhile crashes
-  gamescope back to the desktop. See 4.6.
+  gamescope back to the desktop. See 4.7.
 - **`holo-session-select`** is the new name of `steamos-session-select`. The
   compatibility symlink comes from `steamos-alias`.
 - **unl0kr's install hook** does not find the Deck's touchscreen.

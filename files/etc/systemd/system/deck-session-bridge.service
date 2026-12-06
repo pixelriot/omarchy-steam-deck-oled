@@ -1,0 +1,6 @@
+[Unit]
+Description=Carry Steam's switch between game mode and the desktop over to greetd
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/deck-session-bridge

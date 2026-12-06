@@ -43,6 +43,17 @@ grep -q "IgnorePkg = gamescope" /etc/pacman.conf \
   && say 1 "gamescope excluded from upgrades" \
   || say 0 "gamescope not excluded"
 
+# steamos-manager switches sessions through SDDM; under greetd (Omarchy 4.6)
+# deck-session-bridge carries the switch over.
+if systemctl is-active --quiet sddm; then
+  say 1 "game mode switch (SDDM)"
+elif systemctl is-active --quiet deck-session-bridge.path &&
+     [ -f /etc/systemd/system/greetd.service.d/30-deck-session-bridge.conf ]; then
+  say 1 "game mode switch bridged to greetd"
+else
+  say 0 "game mode switch not bridged to greetd, switching ends on the login screen"
+fi
+
 h=/usr/bin/steamos-polkit-helpers/steamos-update
 [ -x "$h" ] && grep -qx 'exit 7' "$h" \
   && say 1 "SteamOS update stand-in answers 7" \

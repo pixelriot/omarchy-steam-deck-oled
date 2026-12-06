@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch for Steam's switch between game mode and the desktop
+
+[Path]
+PathExists=/etc/sddm.conf.d/zzt-steamos-temp-login.conf
+PathExists=/etc/sddm.conf.d/zzt-holo-temp-login.conf
+Unit=deck-session-bridge.service
+
+[Install]
+WantedBy=multi-user.target

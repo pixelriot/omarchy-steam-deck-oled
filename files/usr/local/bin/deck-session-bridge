@@ -1,0 +1,195 @@
+#!/bin/bash
+# Carries Steam's switches between game mode and the desktop over to greetd.
+#
+# Steam switches through steamos-manager, which knows only SDDM: it writes the
+# session to start next into /etc/sddm.conf.d/zzt-steamos-temp-login.conf and
+# ends the running one, and SDDM logs straight into the new one. Omarchy 4.6
+# logs in with greetd, which reads no SDDM file, so a switch ended on the login
+# screen. deck-session-bridge.path starts this as the file appears: it reads
+# the session, stops greetd while the running one ends, and starts greetd again
+# once with that session as its initial_session, the autologin SDDM would have
+# done.
+#
+# greetd's own configuration stays as omarchy-system-login wrote it: this
+# leaves a copy with another [initial_session] in /run, which greetd.service
+# (its 30-deck-session-bridge.conf) uses for one start only.
+#
+# Whatever it cannot make sense of leaves the login screen up, as before.
+#
+#   deck-session-bridge            carry over a pending switch
+#   deck-session-bridge --dry-run  print the greetd configuration it would use
+
+set -uo pipefail
+shopt -s extglob
+
+requests=(/etc/sddm.conf.d/zzt-steamos-temp-login.conf /etc/sddm.conf.d/zzt-holo-temp-login.conf)
+greetd_config=/etc/greetd/config.toml
+once=/run/deck-session-bridge/greetd.toml
+omarchy_session=/usr/share/omarchy/default/splash/login-session
+
+say() {
+  echo "deck-session-bridge: $*" >&2
+}
+
+dry=0
+case ${1:-} in
+  "") ;;
+  --dry-run) dry=1 ;;
+  *)
+    echo "usage: deck-session-bridge [--dry-run]" >&2
+    exit 2
+    ;;
+esac
+
+# Under SDDM (Omarchy before 4.6) the request is SDDM's own to read.
+systemctl is-active --quiet greetd.service || exit 0
+
+request=""
+for file in "${requests[@]}"; do
+  if [[ -f $file ]]; then
+    request=$file
+    break
+  fi
+done
+[[ -n $request ]] || exit 0
+
+session=$(sed -n 's/^[[:space:]]*Session[[:space:]]*=[[:space:]]*//p' "$request" | tail -n 1 | tr -d '\r[:space:]')
+age=$(($(date +%s) - $(stat -c %Y "$request")))
+
+# Taken either way, so that a request that cannot be carried over does not
+# come back: SDDM would have dropped it at its next start too.
+((dry)) || rm -f -- "${requests[@]}"
+
+if [[ ! $session =~ ^[A-Za-z0-9._-]+\.desktop$ ]]; then
+  say "no usable session in $request"
+  exit 1
+fi
+# A request left over from before a reboot is no switch: at boot greetd
+# starts what Omarchy set up.
+if ((!dry && age > 120)); then
+  say "ignoring a request from $age seconds ago"
+  exit 0
+fi
+
+# Whose session is switching: the user's session on seat0, active or already
+# closing. No such session, no switch.
+user=""
+while read -r id _; do
+  [[ $(loginctl show-session "$id" -p Seat --value 2>/dev/null) == seat0 ]] || continue
+  [[ $(loginctl show-session "$id" -p Class --value 2>/dev/null) == user ]] || continue
+  user=$(loginctl show-session "$id" -p Name --value 2>/dev/null)
+  [[ $(loginctl show-session "$id" -p State --value 2>/dev/null) == active ]] && break
+done < <(loginctl list-sessions --no-legend 2>/dev/null)
+if [[ -z $user ]] || ! uid=$(id -u -- "$user" 2>/dev/null) || ((uid < 1000)); then
+  say "no user session on seat0 to switch"
+  exit 1
+fi
+
+# The command greetd runs for the session, its output going to the journal
+# rather than onto the console the login screen is on.
+case $session in
+  gamescope-wayland.desktop)
+    if ! command -v start-gamescope-session >/dev/null; then
+      say "start-gamescope-session is missing"
+      exit 1
+    fi
+    command="systemd-cat --identifier=gamescope-session env XDG_CURRENT_DESKTOP=gamescope XDG_SESSION_DESKTOP=gamescope DESKTOP_SESSION=gamescope-wayland start-gamescope-session"
+    ;;
+  omarchy.desktop)
+    command=$omarchy_session
+    ;;
+  *)
+    command=""
+    for dir in /usr/local/share/wayland-sessions /usr/share/wayland-sessions; do
+      [[ -f $dir/$session ]] || continue
+      command=$(sed -n 's/^Exec=//p' "$dir/$session" | head -n 1 | sed 's/ *%[A-Za-z]//g')
+      break
+    done
+    if [[ -z $command ]]; then
+      say "no session $session"
+      exit 1
+    fi
+    command="systemd-cat --identifier=desktop-session $command"
+    ;;
+esac
+
+if [[ ! -r $greetd_config ]]; then
+  say "$greetd_config is missing"
+  exit 1
+fi
+
+toml_string() {
+  local value=${1//\\/\\\\}
+  printf '"%s"' "${value//\"/\\\"}"
+}
+
+# greetd starts its initial_session only while its runfile is missing.
+runfile=$(awk -F= '/^[[:space:]]*\[/ { general = ($0 ~ /^[[:space:]]*\[general\]/) }
+  general && $1 ~ /^[[:space:]]*runfile[[:space:]]*$/ { gsub(/^[[:space:]]*"|"[[:space:]]*$/, "", $2); print $2 }' "$greetd_config")
+runfile=${runfile:-/run/greetd.run}
+
+config=$(
+  awk '/^[[:space:]]*\[/ { skip = ($0 ~ /^[[:space:]]*\[initial_session\][[:space:]]*$/) } !skip' "$greetd_config"
+  printf '\n# deck-session-bridge: %s for %s, once.\n[initial_session]\ncommand = %s\nuser = %s\n' \
+    "$session" "$user" "$(toml_string "$command")" "$(toml_string "$user")"
+)
+
+if ((dry)); then
+  printf '%s\n' "$config"
+  exit 0
+fi
+
+# greetd is stopped now, while the running session is still ending, and
+# started again once it has: left running, greetd would start its login
+# screen the moment the session ends, and a greetd stopped while it starts
+# one hangs. systemd ends the starting screen's session worker, greetd waits
+# for an answer from it that never comes, and only systemd's SIGKILL, 30
+# seconds later, ends the wait, in front of a black screen. Stopped while the
+# session runs, greetd ends it, as at every shutdown, and is gone at once.
+seat_sessions() {
+  local id
+  while read -r id _; do
+    [[ $(loginctl show-session "$id" -p Seat --value 2>/dev/null) == seat0 ]] && echo "$id"
+  done < <(loginctl list-sessions --no-legend 2>/dev/null)
+}
+
+greetd_stopped() {
+  [[ $(systemctl show greetd.service -p ActiveState --value) == @(inactive|failed) ]]
+}
+
+mkdir -p -m 0700 "${once%/*}" || exit 1
+printf '%s\n' "$config" >"$once.new" && chmod 0600 "$once.new" && mv -f -- "$once.new" "$once" || exit 1
+rm -f -- "$runfile"
+
+# From here on greetd comes back however this ends.
+trap 'systemctl start greetd.service' EXIT
+say "starting $session for $user"
+systemctl stop --no-block greetd.service
+for ((i = 0; i < 50; i++)); do
+  greetd_stopped && break
+  sleep 0.1
+done
+if ! greetd_stopped; then
+  # Caught starting its login screen after all: the screen's session goes,
+  # and greetd with SIGKILL, which is what systemd would do in 30 seconds.
+  say "greetd did not stop; killing it"
+  while read -r id; do
+    [[ $(loginctl show-session "$id" -p Class --value 2>/dev/null) == greeter ]] &&
+      loginctl terminate-session "$id" 2>/dev/null
+  done < <(seat_sessions)
+  systemctl kill --signal=SIGKILL greetd.service 2>/dev/null
+  for ((i = 0; i < 50; i++)); do
+    greetd_stopped && break
+    sleep 0.1
+  done
+fi
+
+# The next session needs the displays the last one still holds.
+for ((i = 0; i < 200; i++)); do
+  [[ -z $(seat_sessions) ]] && break
+  sleep 0.1
+done
+[[ -z $(seat_sessions) ]] || say "a session on seat0 is still closing; starting greetd anyway"
+
+trap - EXIT
+systemctl start greetd.service
