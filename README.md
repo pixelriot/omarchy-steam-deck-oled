@@ -5,6 +5,14 @@ keyboard and switch into Valve's game mode at the press of a button.
 
 No dual boot. One system, two sessions.
 
+> **Works with Omarchy 4.6.** 4.6 replaced Plymouth with its own boot splash
+> and SDDM with greetd, and with them two things this guide relied on: the
+> touch keyboard at the unlock prompt and the switch into game mode. Both work
+> again, through a touch keyboard in the new unlock prompt (Phase 7.3) and a
+> bridge that carries Steam's switch over to greetd (Phase 4.6). New on top: a
+> touch keyboard in the lock screen (Phase 8). Coming from an earlier version
+> of this guide, those three sections are what to go through.
+
 *[Deutsche Fassung](README.de.md)*
 
 **This is stock Omarchy, not a fork and not a prebuilt image.** Omarchy 4
@@ -37,9 +45,10 @@ what they do.
 | Safeguards | guards against update regressions, a `deck-health` check script |
 
 Tested on **10 October 2026** on a **Steam Deck OLED (Galileo)**, BIOS F7G0114,
-with Omarchy 4.0.4 and `linux-neptune-618` 6.18.53.valve1. The touch keyboard
-for Omarchy 4.6's unlock prompt and for the lock screen (Phases 7.3 and 8) was
-tested on **6 December 2026** with Omarchy 4.6.0.
+with Omarchy 4.0.4 and `linux-neptune-618` 6.18.53.valve1. Everything that
+Omarchy 4.6 changed, the unlock prompt's touch keyboard, the switch between
+game mode and the desktop, and the lock screen's keyboard (Phases 7.3, 4.6
+and 8), was tested on **6 December 2026** with Omarchy 4.6.0.
 
 Almost all of it should apply to the LCD model (Jupiter) too; the device names
 and the fan curve differ, the logic does not.

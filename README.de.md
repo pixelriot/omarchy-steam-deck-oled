@@ -5,6 +5,15 @@ aufschließen lässt und auf Knopfdruck in Valves Spielmodus wechselt.
 
 Kein Dual-Boot. Ein System, zwei Sitzungen.
 
+> **Funktioniert mit Omarchy 4.6.** 4.6 hat Plymouth durch einen eigenen
+> Startbildschirm ersetzt und SDDM durch greetd, und damit zwei Dinge, auf die
+> sich diese Anleitung verlassen hat: die Touch-Tastatur beim Entsperren und
+> den Wechsel in den Spielmodus. Beides funktioniert wieder, mit einer
+> Touch-Tastatur im neuen Entsperr-Prompt (Phase 7.3) und einer Brücke, die
+> Steams Wechsel an greetd weiterreicht (Phase 4.6). Neu dazu: eine
+> Touch-Tastatur im Sperrbildschirm (Phase 8). Wer nach einer früheren Fassung
+> dieser Anleitung eingerichtet hat, geht diese drei Abschnitte durch.
+
 *[English version](README.md)*
 
 **Das hier ist ein volles Omarchy, kein Fork und kein vorgefertigtes Abbild.**
@@ -39,10 +48,10 @@ installiert sie von dort und erklärt, was sie tun.
 | Absicherung | Wächter gegen Update-Regressionen, Prüfprogramm `deck-health` |
 
 Getestet am **10. Oktober 2026** auf einem **Steam Deck OLED (Galileo)**,
-BIOS F7G0114, mit Omarchy 4.0.4 und `linux-neptune-618` 6.18.53.valve1. Die
-Touch-Tastatur für den Entsperr-Prompt von Omarchy 4.6 und für den
-Sperrbildschirm (Phase 7.3 und 8) ist am **6. Dezember 2026** mit Omarchy 4.6.0
-getestet.
+BIOS F7G0114, mit Omarchy 4.0.4 und `linux-neptune-618` 6.18.53.valve1. Alles,
+was Omarchy 4.6 geändert hat, die Touch-Tastatur im Entsperr-Prompt, der
+Wechsel zwischen Spielmodus und Desktop und die Tastatur im Sperrbildschirm
+(Phase 7.3, 4.6 und 8), ist am **6. Dezember 2026** mit Omarchy 4.6.0 getestet.
 
 Für das LCD-Modell (Jupiter) sollte fast alles gelten; die Gerätenamen und
 die Lüfterkurve unterscheiden sich, die Logik nicht.
